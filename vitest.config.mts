@@ -20,7 +20,7 @@ export default defineConfig({
     // @testing-library/react; add those when the first component needs one.
     environment: "node",
     // Normal tests use stubs and must not inherit a real application credential.
-    env: { OPENAI_KEY: "" },
+    env: { OPENAI_KEY: "", OPENAI_VOICE_API_KEY: "", OPENAI_API_KEY: "" },
     maxWorkers: 2,
     setupFiles: ["./tests/setup.ts"],
     include: ["src/**/*.test.ts", "tests/**/*.test.ts"],

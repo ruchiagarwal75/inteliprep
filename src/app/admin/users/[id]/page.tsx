@@ -8,6 +8,9 @@ import { AdminInterviewDetail } from "@/components/admin-interview-detail";
 import { AdminTime } from "@/components/admin-format";
 import { adminMockAccess } from "@/lib/admin-mock-access";
 import { AdminMockAccess } from "@/components/admin-mock-access";
+import { voiceEnabled } from "@/lib/voice/config";
+import { adminVoiceCredits } from "@/lib/voice/credits";
+import { AdminVoiceCredits } from "@/components/admin-voice-credits";
 export default async function AdminUserPage({
   params,
   searchParams,
@@ -57,6 +60,9 @@ export default async function AdminUserPage({
         {data.user.email ?? "Email unavailable"}
       </h2>
       <AdminMockAccess userId={id} initial={mock.access} />
+      {voiceEnabled() && (
+        <AdminVoiceCredits userId={id} initial={await adminVoiceCredits(id)} />
+      )}
       <Link
         className="underline"
         href={`/admin/mock-requests?search=${id}&includeExcluded=${query.includeExcluded ? 1 : 0}`}

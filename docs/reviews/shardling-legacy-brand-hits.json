@@ -2428,5 +2428,41 @@
     "line": 59,
     "text": "await db.operator.unsafe(`alter role mockmeai_reporting noinherit;",
     "reason": "Existing restricted database role, preserved for grants and RLS. This is not product branding."
+  },
+  {
+    "path": "supabase/migrations/20261208045037_voice_credit_ledger.sql",
+    "line": 3,
+    "text": "grant usage on schema interview_admin to mockmeai_reporting;",
+    "reason": "Existing restricted database role and RLS settings, required for voice server access. Not product copy."
+  },
+  {
+    "path": "supabase/migrations/20261208045037_voice_credit_ledger.sql",
+    "line": 77,
+    "text": "execute format('grant select,insert on interview_admin.%I to mockmeai_reporting',name);",
+    "reason": "Existing restricted database role and RLS settings, required for voice server access. Not product copy."
+  },
+  {
+    "path": "supabase/migrations/20261208045037_voice_credit_ledger.sql",
+    "line": 78,
+    "text": "execute format('create policy voice_owner on interview_admin.%I to mockmeai_reporting using (user_id=nullif(current_setting(''mockmeai.user_id'',true),'''')::uuid or current_setting(''mockmeai.admin_read'',true)=''true'') with check (user_id=nullif(current_setting(''mockmeai.user_id'',true),'''')::uuid)',name);",
+    "reason": "Existing restricted database role and RLS settings, required for voice server access. Not product copy."
+  },
+  {
+    "path": "supabase/migrations/20261208045037_voice_credit_ledger.sql",
+    "line": 81,
+    "text": "grant update on interview_admin.voice_sessions to mockmeai_reporting;",
+    "reason": "Existing restricted database role and RLS settings, required for voice server access. Not product copy."
+  },
+  {
+    "path": "supabase/migrations/20261208045037_voice_credit_ledger.sql",
+    "line": 83,
+    "text": "revoke update,delete on interview_admin.voice_credit_ledger,interview_admin.voice_session_events from mockmeai_reporting;",
+    "reason": "Existing restricted database role and RLS settings, required for voice server access. Not product copy."
+  },
+  {
+    "path": "tests/voice-credits.test.ts",
+    "line": 77,
+    "text": "await db.operator`select has_table_privilege('authenticated','interview_admin.voice_credit_ledger','INSERT') as insert,has_table_privilege('authenticated','interview_admin.voice_credit_ledger','SELECT') as select,has_table_privilege('mockmeai_reporting','interview_admin.voice_credit_ledger','UPDATE') as update,has_table_privilege('mockmeai_reporting','interview_admin.voice_credit_ledger','DELETE') as delete`;",
+    "reason": "Synthetic database permissions test for the existing restricted runtime role."
   }
 ]
