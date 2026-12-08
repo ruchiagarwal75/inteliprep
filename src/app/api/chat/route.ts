@@ -6,7 +6,7 @@ import {
   chatError as error,
   upstreamChatError as upstreamError,
 } from "@/lib/chat-api-error";
-import { chatTurnRequestSchema } from "@/lib/chat-turn";
+import { parseInterviewTurn } from "@/lib/voice/interview-input";
 import { prepareTranscriptTurn } from "@/lib/interview-transcript";
 import { replayChatTurn } from "@/lib/replay-chat-turn";
 import { hasApiKey, streamInterviewerReply } from "@/lib/llm";
@@ -35,7 +35,7 @@ export const maxDuration = 120;
 async function chat(request: Request, requestId: string): Promise<Response> {
   const body = await readJsonBody(request, 4_000_000);
 
-  const parsed = chatTurnRequestSchema.safeParse(body);
+  const parsed = parseInterviewTurn(body);
   if (!parsed.success) {
     return error(parsed.error.issues[0]?.message ?? "Invalid request", 400);
   }

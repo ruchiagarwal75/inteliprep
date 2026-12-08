@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { chatRequestSchema, chatMessageSchema } from "@/lib/chat";
+import { VOICE_TURN_CAP } from "./voice/limits";
 
 export const interviewEndRequestSchema = chatRequestSchema
   .safeExtend({
@@ -16,6 +17,10 @@ export const interviewEndRequestSchema = chatRequestSchema
     { message: "The transcript is too large to grade in one interview" },
   );
 export type InterviewEndRequest = z.infer<typeof interviewEndRequestSchema>;
+export const voiceInterviewEndRequestSchema =
+  interviewEndRequestSchema.safeExtend({
+    messages: z.array(chatMessageSchema).min(1).max(VOICE_TURN_CAP),
+  });
 export type InterviewEndSnapshot = Pick<
   InterviewEndRequest,
   "messages" | "scene" | "diagramImage"

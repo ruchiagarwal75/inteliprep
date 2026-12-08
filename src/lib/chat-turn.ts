@@ -3,6 +3,7 @@ import { chatMessageSchema, type ChatRequest } from "@/lib/chat";
 import { interviewSelectionSchema } from "@/lib/interview-selection";
 import { sceneSchema } from "@/lib/scene";
 import { diagramImageSchema } from "@/lib/diagram-image";
+import { VOICE_TURN_CAP } from "./voice/limits";
 
 /** The wire accepts one candidate turn, never a browser-authored transcript. */
 export const chatTurnRequestSchema = z
@@ -29,6 +30,9 @@ export const chatTurnRequestSchema = z
     },
   );
 export type ChatTurnRequest = z.infer<typeof chatTurnRequestSchema>;
+export const voiceChatTurnRequestSchema = chatTurnRequestSchema.safeExtend({
+  afterMessageCount: z.number().int().min(0).max(VOICE_TURN_CAP),
+});
 
 export function chatTurnPayload(
   payload: ChatRequest,

@@ -21,6 +21,11 @@ import { chatMessageSchema } from "@/lib/chat";
 import { MAX_TRANSCRIPT_BYTES } from "@/lib/interview-transcript";
 import { inferCandidateAction } from "@/lib/candidate-actions";
 import { nextVoicePhase, VOICE_LEVEL_CONFIG } from "./pacing";
+import {
+  latestVoiceTurns,
+  voiceTranscriptStatus,
+  VOICE_TURN_CAP,
+} from "./limits";
 const rowSchema = z.object({
   mock_id: z.uuid(),
   user_id: z.uuid(),
@@ -196,12 +201,21 @@ export async function voiceMessages(
   userId: string,
   id: string,
 ) {
-  const rows =
-    await sql`select payload from interview_admin.voice_session_events where mock_id=${id} and user_id=${userId} and kind='turn' order by (payload->>'position')::int,id`;
-  return rows
-    .map((row) => voiceTurnSchema.parse(row.payload))
+  const turns = await voiceTurns(sql, userId, id);
+  return turns
     .filter((turn) => !turn.interrupted)
     .map((turn) => chatMessageSchema.parse(turn));
+}
+export async function voiceTurns(
+  sql: PlayTransaction,
+  userId: string,
+  id: string,
+) {
+  const rows =
+    await sql`select payload from interview_admin.voice_session_events where mock_id=${id} and user_id=${userId} and kind='turn' order by (payload->>'position')::int,id`;
+  return latestVoiceTurns(
+    rows.map((row) => voiceTurnSchema.parse(row.payload)),
+  );
 }
 export async function saveVoiceTurn(
   userId: string,
@@ -212,46 +226,76 @@ export async function saveVoiceTurn(
   const turn = value.interrupted
     ? { ...value, content: "[Interviewer reply interrupted]" }
     : value;
-  return withPlayer(userId, async (sql) => {
+  const result = await withPlayer(userId, async (sql) => {
     const session = await ownedVoiceSession(sql, userId, id);
-    if (
-      session.frozen_evidence ||
-      session.state === "ended" ||
-      Date.now() - session.setup_at.getTime() > 35 * 60000
-    )
-      throw new ApiRequestError("This transcript is closed.", 409);
+    const eventKey = turn.revision
+      ? `${turn.itemId}:${turn.revision}`
+      : turn.itemId;
     const [previous] =
-      await sql`select payload from interview_admin.voice_session_events where mock_id=${id} and kind='turn' and event_key=${turn.itemId}`;
+      await sql`select payload from interview_admin.voice_session_events where mock_id=${id} and kind='turn' and event_key=${eventKey}`;
     if (previous) {
       if (
         JSON.stringify(voiceTurnSchema.parse(previous.payload)) !==
         JSON.stringify(turn)
       )
         throw new ApiRequestError("A saved turn cannot be rewritten.", 409);
-      return publicVoiceSession(session);
+      return {
+        ...publicVoiceSession(session),
+        transcript: voiceTranscriptStatus(await voiceTurns(sql, userId, id)),
+      };
     }
-    const [position] =
-      await sql`select 1 from interview_admin.voice_session_events where mock_id=${id} and kind='turn' and (payload->>'position')::int=${turn.position}`;
-    if (position)
+    if (
+      session.frozen_evidence ||
+      session.state === "ended" ||
+      Date.now() - session.setup_at.getTime() > 35 * 60000
+    )
+      throw new ApiRequestError("This transcript is closed.", 409);
+    const saved = await voiceTurns(sql, userId, id);
+    const root = saved.find((item) => item.itemId === turn.itemId);
+    const append =
+      root &&
+      turn.revision === root.revision + 1 &&
+      turn.position === root.position &&
+      turn.role === root.role &&
+      !root.interrupted &&
+      !turn.interrupted &&
+      !root.typed &&
+      !turn.typed &&
+      !root.action &&
+      !turn.action &&
+      !root.source &&
+      !turn.source &&
+      turn.segmentId &&
+      turn.segmentId !== root.segmentId &&
+      turn.content.startsWith(`${root.content}\n\n`) &&
+      saved.at(-1)?.itemId === root.itemId;
+    if (
+      (root && !append) ||
+      (!root && turn.revision !== 0) ||
+      saved.some(
+        (item) =>
+          item.position === turn.position && item.itemId !== turn.itemId,
+      )
+    )
       throw new ApiRequestError(
-        "This transcript position is already saved.",
+        "A saved turn can only append a consecutive same-speaker segment.",
         409,
       );
-    const messages = [
-      ...(await voiceMessages(sql, userId, id)),
-      chatMessageSchema.parse(turn),
-    ];
-    if (
-      messages.length > 100 ||
-      Buffer.byteLength(JSON.stringify(messages), "utf8") >
-        MAX_TRANSCRIPT_BYTES - 10000
-    )
+    const next = latestVoiceTurns([...saved, turn]);
+    const transcript = voiceTranscriptStatus(next);
+    if (next.length > VOICE_TURN_CAP || transcript.bytes > MAX_TRANSCRIPT_BYTES)
       throw new ApiRequestError(
         "This interview reached its conversation limit. End it for feedback.",
         409,
       );
-    await sql`insert into interview_admin.voice_session_events(id,mock_id,user_id,environment,event_key,kind,payload) values(${randomUUID()},${id},${userId},${reportingEnvironment()},${turn.itemId},'turn',${sql.json({ ...turn, serverStage: session.phase_index })})`;
-    if (turn.role === "user") {
+    const [first] = root
+      ? await sql`select payload from interview_admin.voice_session_events where mock_id=${id} and kind='turn' and event_key=${root.itemId}`
+      : [];
+    const serverStage = first
+      ? z.object({ serverStage: z.number() }).parse(first.payload).serverStage
+      : session.phase_index;
+    await sql`insert into interview_admin.voice_session_events(id,mock_id,user_id,environment,event_key,kind,payload) values(${randomUUID()},${id},${userId},${reportingEnvironment()},${eventKey},'turn',${sql.json({ ...turn, serverStage })})`;
+    if (turn.role === "user" && !root) {
       const action = turn.action ?? inferCandidateAction(turn.content);
       const next = nextVoicePhase(
         {
@@ -264,8 +308,17 @@ export async function saveVoiceTurn(
       if (next !== session.phase_index)
         await sql`update interview_admin.voice_sessions set phase_index=${next},phase_entered_at=now() where mock_id=${id}`;
     }
-    return publicVoiceSession(await ownedVoiceSession(sql, userId, id));
+    return {
+      ...publicVoiceSession(await ownedVoiceSession(sql, userId, id)),
+      transcript,
+    };
   });
+  if (result.transcript.full)
+    return {
+      ...(await stopVoiceSession(userId, id, "transcript_limit")),
+      transcript: result.transcript,
+    };
+  return result;
 }
 export async function saveVoiceUsage(
   userId: string,

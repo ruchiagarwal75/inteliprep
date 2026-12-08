@@ -148,6 +148,31 @@ it("keeps thirty minutes out of the existing text start request", () => {
     getProblem("enterprise-rag-assistant")?.levels.mid.openingMessage,
   ).toBeTruthy();
 });
+it("resumes and grades a voice-origin fallback with more than 102 turns", async () => {
+  const id = await session();
+  for (let position = 2; position < 150; position++)
+    await db.operator`insert into interview_admin.voice_session_events(id,mock_id,user_id,environment,event_key,kind,payload) values(${crypto.randomUUID()},${id},${user},'test',${`turn-${position}`},'turn',${db.operator.json({ itemId: `turn-${position}`, position, role: position % 2 ? "user" : "assistant", content: "I would check permission changes.", serverStage: 2, interrupted: false, typed: false })})`;
+  const result = await withCandidateIdentity(user, () =>
+    voiceTextFallback(user, id),
+  );
+  const opened = await resume(
+    request("/api/interview/resume", result.interview),
+  );
+  expect(opened.status).toBe(200);
+  const checkpoint = await opened.json();
+  expect(checkpoint.messages).toHaveLength(150);
+  const response = await end(
+    request("/api/interview/end", {
+      ...result.interview,
+      resumeToken: checkpoint.resumeToken,
+      messages: checkpoint.messages,
+      scene: { elements: [] },
+    }),
+  );
+  expect(response.status).toBe(200);
+  expect(mocks.grade.mock.calls[0][2].messages).toHaveLength(150);
+  expect(mocks.reward).not.toHaveBeenCalled();
+});
 it("ends an early refunded drop without opening a free text interview", async () => {
   const id = await session();
   await db.operator`update interview_admin.voice_sessions set setup_at=now()-interval '1 minute',connected_at=now()-interval '50 seconds' where mock_id=${id}`;

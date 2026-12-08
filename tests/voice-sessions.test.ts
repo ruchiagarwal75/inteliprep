@@ -20,7 +20,7 @@ import { requireCandidateIdentity } from "@/lib/candidate-auth";
 import { CandidateAuthError } from "@/lib/supabase-config";
 import { withPlayer } from "@/lib/play/database";
 import { voiceBalance, adminVoiceCredits } from "@/lib/voice/credits";
-import { voiceMessages } from "@/lib/voice/store";
+import { voiceMessages, voiceTurns, saveVoiceTurn } from "@/lib/voice/store";
 let db: Awaited<ReturnType<typeof startPlayPostgres>>,
   calls = 0;
 const provider = vi.fn();
@@ -291,4 +291,81 @@ it("retains failed provider hangups for the next cron attempt and protects the c
     (await cron(new Request("http://localhost/api/cron/voice-sessions")))
       .status,
   ).toBe(401);
+});
+it("warns at 180, saves 200 voice turns and hangs up at the cap without a refund", async () => {
+  await grant();
+  const id = crypto.randomUUID();
+  await begin(id);
+  await send(id, "connected");
+  for (let position = 0; position < 200; position++) {
+    const result = await saveVoiceTurn(user, id, {
+      itemId: `limit-${position}`,
+      position,
+      role: position % 2 ? "user" : "assistant",
+      content: "I would test permission changes against stale documents.",
+    });
+    expect(result.transcript?.count).toBe(position + 1);
+    if (position === 178) expect(result.transcript?.near).toBe(false);
+    if (position === 179)
+      expect(result.transcript).toMatchObject({ near: true, full: false });
+    if (position === 199) expect(result.transcript?.full).toBe(true);
+  }
+  expect(
+    await withPlayer(user, (sql) => voiceMessages(sql, user, id)),
+  ).toHaveLength(200);
+  const [row] =
+    await db.operator`select end_reason,voice_ended_at,hangup_at from interview_admin.voice_sessions where mock_id=${id}`;
+  expect(row.end_reason).toBe("transcript_limit");
+  expect(row.voice_ended_at).not.toBeNull();
+  expect(row.hangup_at).not.toBeNull();
+  expect(await voiceBalance(user)).toBe(0);
+  expect(
+    (
+      await send(id, "turns", {
+        itemId: "too-many",
+        position: 200,
+        role: "user",
+        content: "Extra turn",
+      })
+    ).status,
+  ).toBe(400);
+});
+it("appends a same-speaker revision immutably, deduplicates it and refuses rewrites", async () => {
+  await grant();
+  const id = crypto.randomUUID();
+  await begin(id);
+  await saveVoiceTurn(user, id, {
+    itemId: "first",
+    position: 0,
+    role: "user",
+    content: "I would check permissions.",
+  });
+  const append = {
+    itemId: "first",
+    segmentId: "second",
+    revision: 1,
+    position: 0,
+    role: "user",
+    content:
+      "I would check permissions.\n\nThen filter the retrieved documents.",
+  };
+  await saveVoiceTurn(user, id, append);
+  await saveVoiceTurn(user, id, append);
+  expect(
+    await withPlayer(user, (sql) => voiceTurns(sql, user, id)),
+  ).toHaveLength(1);
+  expect(
+    (await withPlayer(user, (sql) => voiceMessages(sql, user, id)))[0].content,
+  ).toBe(append.content);
+  const [events] =
+    await db.operator`select count(*)::int as count from interview_admin.voice_session_events where mock_id=${id} and kind='turn'`;
+  expect(events.count).toBe(2);
+  await expect(
+    saveVoiceTurn(user, id, {
+      ...append,
+      revision: 2,
+      segmentId: "third",
+      content: "Rewritten earlier answer",
+    }),
+  ).rejects.toMatchObject({ status: 409 });
 });

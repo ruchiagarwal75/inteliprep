@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { VoiceTranscript } from "./transcript";
+import { VoiceTranscript, VoiceTranscriptLimit } from "./transcript";
 it("waits for playback, excludes unheard words on interruption and ignores the later generated transcript", () => {
   const transcript = new VoiceTranscript();
   transcript.accept({
@@ -186,4 +186,73 @@ it("enforces the existing message cap and refuses a speaker change on an existin
       transcript: "Misattributed words",
     }),
   ).toThrow("changed speaker");
+});
+it("merges confirmed consecutive spoken segments but preserves late ASR order and typed controls", () => {
+  const transcript = new VoiceTranscript();
+  const first = transcript.accept({
+    type: "conversation.item.input_audio_transcription.completed",
+    item_id: "one",
+    transcript: "I would filter permissions.",
+  }).turns[0];
+  const merged = transcript.accept({
+    type: "conversation.item.input_audio_transcription.completed",
+    item_id: "two",
+    transcript: "Then retrieve matching documents.",
+  }).turns[0];
+  expect(first.position).toBe(0);
+  expect(merged).toMatchObject({
+    itemId: "one",
+    segmentId: "two",
+    revision: 1,
+    position: 0,
+    content: "I would filter permissions.\n\nThen retrieve matching documents.",
+  });
+  expect(transcript.status().count).toBe(1);
+  expect(transcript.live()).toHaveLength(1);
+  transcript.typed("Done explaining", "review");
+  expect(transcript.status().count).toBe(2);
+});
+it("combines separate assistant content parts only after playback finishes", () => {
+  const transcript = new VoiceTranscript();
+  for (const [content_index, text] of [
+    [0, "How would you retrieve documents?"],
+    [1, "Consider permission changes."],
+  ] as const)
+    transcript.accept({
+      type: "response.output_audio_transcript.done",
+      item_id: "assistant-parts",
+      content_index,
+      transcript: text,
+    });
+  const result = transcript.accept({ type: "output_audio_buffer.stopped" });
+  expect(result.turns[0].content).toBe(
+    "How would you retrieve documents?\n\nConsider permission changes.",
+  );
+  expect(transcript.status().count).toBe(1);
+});
+it("warns at 180 accepted turns and reports the 200-turn limit without accepting a 201st", () => {
+  const transcript = new VoiceTranscript();
+  for (let i = 0; i < 180; i++) transcript.typed(`Answer ${i}`);
+  expect(transcript.status()).toMatchObject({
+    count: 180,
+    near: true,
+    full: false,
+  });
+  for (let i = 180; i < 200; i++) transcript.typed(`Answer ${i}`);
+  expect(transcript.status()).toMatchObject({ count: 200, full: true });
+  expect(() => transcript.typed("Extra")).toThrow(VoiceTranscriptLimit);
+  expect(transcript.live()).toHaveLength(200);
+});
+it("keeps a Unicode answer that cannot fit in 96,000 bytes in local recovery and signals graceful end", () => {
+  const transcript = new VoiceTranscript();
+  transcript.typed("😀".repeat(4000));
+  transcript.typed("😀".repeat(4000));
+  transcript.typed("😀".repeat(4000));
+  transcript.typed("😀".repeat(4000));
+  transcript.typed("😀".repeat(4000));
+  expect(() => transcript.typed("😀".repeat(4000))).toThrow(
+    VoiceTranscriptLimit,
+  );
+  expect(transcript.pendingUser()).toContain("😀".repeat(4000));
+  expect(transcript.status().bytes).toBeLessThanOrEqual(96000);
 });

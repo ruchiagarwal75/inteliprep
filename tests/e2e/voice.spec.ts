@@ -471,6 +471,62 @@ async function savedVoice(page: import("@playwright/test").Page) {
   });
   return savedInterviewSchema.parse(value);
 }
+test("warns at 180 turns and automatically ends voice for grading at 200", async ({
+  page,
+  context,
+}) => {
+  await signIn(context, "voiceQa");
+  await fakeDevices(page);
+  const turns = await mockCall(page);
+  await page.goto("/interview/voice");
+  await page
+    .getByRole("button", { name: "Check microphone and connection" })
+    .click();
+  await page.getByRole("button", { name: "Play test sound" }).click();
+  await page
+    .getByRole("button", {
+      name: "Start voice interview (1 credit)",
+      exact: true,
+    })
+    .click();
+  await expect.poll(() => turns.length).toBe(1);
+  const emit = async (start: number, end: number) =>
+    page.evaluate(
+      ({ start, end }) => {
+        for (let i = start; i < end; i++) {
+          const item_id = `cap-${i}`;
+          if (i % 2)
+            window.voiceTest.emit({
+              type: "conversation.item.input_audio_transcription.completed",
+              item_id,
+              transcript: `I would check permission revocation ${i}.`,
+            });
+          else {
+            window.voiceTest.emit({
+              type: "response.output_audio_transcript.done",
+              item_id,
+              transcript: `How would you validate the choice ${i}?`,
+            });
+            window.voiceTest.emit({ type: "output_audio_buffer.stopped" });
+          }
+        }
+      },
+      { start, end },
+    );
+  await emit(1, 180);
+  await expect(
+    page.getByText("Close to the transcript limit. Wrap up soon."),
+  ).toBeVisible();
+  await emit(180, 200);
+  await expect(
+    page.getByRole("heading", { name: "Too short to score" }),
+  ).toBeVisible({ timeout: 30000 });
+  expect(turns).toHaveLength(200);
+  const saved = await savedVoice(page);
+  expect(saved.voice?.turns).toHaveLength(200);
+  expect(saved.messages).toHaveLength(200);
+  expect(saved.hasEnded).toBe(true);
+});
 test("mobile sees the supported-browser message without a voice start", async ({
   page,
   context,

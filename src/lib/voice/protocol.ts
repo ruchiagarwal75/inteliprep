@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { chatMessageSchema } from "@/lib/chat";
+import { VOICE_TURN_CAP } from "./limits";
 export const VOICE_PROBLEM = "enterprise-rag-assistant";
 export const voiceStartInput = z.strictObject({
   mockId: z.uuid(),
@@ -17,6 +18,13 @@ export const voicePublicSchema = z.object({
   phaseIndex: z.number().int().min(0).max(4),
   voiceSeconds: z.number().int().nonnegative(),
   refundStatus: z.enum(["none", "early", "midcall"]),
+  transcript: z
+    .object({
+      count: z.number().int().nonnegative(),
+      near: z.boolean(),
+      full: z.boolean(),
+    })
+    .optional(),
 });
 export type VoicePublic = z.infer<typeof voicePublicSchema>;
 export const voiceStartResult = voicePublicSchema.extend({
@@ -25,7 +33,13 @@ export const voiceStartResult = voicePublicSchema.extend({
 export const voiceTurnSchema = chatMessageSchema
   .safeExtend({
     itemId: z.string().min(1).max(180),
-    position: z.number().int().min(0).max(100),
+    position: z
+      .number()
+      .int()
+      .min(0)
+      .max(VOICE_TURN_CAP - 1),
+    revision: z.number().int().min(0).max(2000).default(0),
+    segmentId: z.string().min(1).max(180).optional(),
     interrupted: z.boolean().default(false),
     typed: z.boolean().default(false),
   })
@@ -50,7 +64,14 @@ export const voiceUsageSchema = z
       value.cachedTextIn <= value.textIn,
   );
 export const voiceEndInput = z.strictObject({
-  reason: z.enum(["user_end", "idle", "deadline", "client_error", "dropped"]),
+  reason: z.enum([
+    "user_end",
+    "idle",
+    "deadline",
+    "transcript_limit",
+    "client_error",
+    "dropped",
+  ]),
 });
 export type VoiceEndReason = z.infer<typeof voiceEndInput>["reason"];
 export const voiceTranscriptionUsageSchema = z.strictObject({

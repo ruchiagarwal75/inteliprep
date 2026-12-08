@@ -9,7 +9,11 @@ import { interviewPhaseSchema } from "@/lib/interview-phase";
 import { chatMessageSchema } from "@/lib/chat";
 import { sceneSchema } from "@/lib/scene";
 import { scorecardSchema, type Scorecard } from "@/lib/scorecard";
-import { interviewEndRequestSchema } from "@/lib/interview-end";
+import {
+  interviewEndRequestSchema,
+  voiceInterviewEndRequestSchema,
+} from "@/lib/interview-end";
+import { VOICE_TURN_CAP } from "./voice/limits";
 import { serverClockOffset } from "@/lib/interview-timer";
 import { pendingChatReplySchema } from "@/lib/pending-chat-reply";
 import { interviewRecoveryFailureSchema } from "@/lib/interview-recovery";
@@ -73,7 +77,7 @@ export const savedInterviewSchema = z
     voice: z
       .object({
         source: z.literal("client_reported"),
-        turns: z.array(voiceTurnSchema).max(101),
+        turns: z.array(voiceTurnSchema).max(VOICE_TURN_CAP),
       })
       .optional(),
     id: z.uuid(),
@@ -83,9 +87,12 @@ export const savedInterviewSchema = z
     clockOffsetMs: z.number().finite().default(0),
     interview: interviewStartSchema,
     phase: interviewPhaseSchema,
-    messages: z.array(chatMessageSchema).min(1).max(102),
+    messages: z.array(chatMessageSchema).min(1).max(VOICE_TURN_CAP),
     pendingReply: pendingChatReplySchema.optional(),
-    recoveredMessages: z.array(z.string().max(8_000)).max(102).optional(),
+    recoveredMessages: z
+      .array(z.string().max(8_000))
+      .max(VOICE_TURN_CAP)
+      .optional(),
     transcriptConflict: z.boolean().optional(),
     recoveryFailure: interviewRecoveryFailureSchema.optional(),
     closedWithoutScoring: z.boolean().optional(),
@@ -99,12 +106,18 @@ export const savedInterviewSchema = z
     draftText: z.string().transform(boundedChatDraft).default(""),
     endedAt: z.iso.datetime().optional(),
     gradingError: z.string().max(1_000).optional(),
-    endRequest: interviewEndRequestSchema.optional(),
+    endRequest: z
+      .union([interviewEndRequestSchema, voiceInterviewEndRequestSchema])
+      .optional(),
     scorecard: scorecardSchema.optional(),
   })
   .refine(
     (saved) =>
       saved.id === saved.interview.sessionId &&
+      ((saved.messages.length <= 102 &&
+        (saved.endRequest?.messages.length ?? 0) <= 102) ||
+        saved.voice ||
+        saved.interview.timing?.durationMinutes === 30) &&
       (!saved.scorecard || saved.hasEnded) &&
       (!saved.closedWithoutScoring ||
         (saved.hasEnded && !saved.scorecard && !saved.endRequest)) &&

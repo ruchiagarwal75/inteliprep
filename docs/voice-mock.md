@@ -148,7 +148,15 @@ The call supports spoken and typed answers, a live transcript, mute and End call
 Mute disables outgoing microphone tracks, cancels output and blocks new model
 responses. Space remains available to Excalidraw. Finished turns save locally
 before upload, using the existing 8,000-character message and 96,000-byte transcript
-limits. Interrupted interviewer placeholders are excluded from grading. End call
+limits, with up to 200 voice turns. Confirmed consecutive same-speaker segments
+merge when ordering and playback permit it. Immutable revisions preserve the
+original events. Delayed ASR and interrupted speech are not merged when doing so
+could reorder or hide evidence. At 180 turns the UI warns, "Close to the
+transcript limit. Wrap up soon." At the turn cap, or near the byte ceiling, both
+the browser and server end voice and preserve the accepted evidence for grading.
+An answer that cannot fit stays in browser recovery. Larger voice-origin text
+fallbacks use the same API shapes with a signed voice checkpoint; ordinary text
+limits are unchanged. Interrupted interviewer placeholders are excluded from grading. End call
 waits up to ten seconds for pending ASR before hanging up; any available unfinished
 candidate text stays in the browser recovery copy rather than becoming graded
 evidence. No audio is recorded to recover a missing transcription.

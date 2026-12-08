@@ -7,7 +7,14 @@ import { ChatTranscript } from "@/components/chat-transcript";
 import { InterviewScorecard } from "@/components/interview-scorecard";
 import { useInterviewTimer } from "@/components/use-interview-timer";
 import { voicePhaseTitle } from "@/lib/voice/pacing";
-import { VoiceTranscript } from "@/lib/voice/transcript";
+import { VoiceTranscript, VoiceTranscriptLimit } from "@/lib/voice/transcript";
+import {
+  latestVoiceTurns,
+  voiceTurnKey,
+  VOICE_LIMIT_WARNING,
+  voiceTranscriptStatus,
+  VOICE_TURN_CAP,
+} from "@/lib/voice/limits";
 import type { VoiceCall } from "@/lib/voice/call";
 import { VOICE_PRIVACY_COPY } from "@/lib/voice/copy";
 import {
@@ -63,7 +70,9 @@ export function VoiceWorkspace({
     idleTriggered = useRef(false);
   const turns = useRef<VoiceTurn[]>(initial.voice?.turns ?? []),
     pending = useRef(
-      new Map((initial.voice?.turns ?? []).map((turn) => [turn.itemId, turn])),
+      new Map(
+        (initial.voice?.turns ?? []).map((turn) => [voiceTurnKey(turn), turn]),
+      ),
     );
   const [recorder] = useState(() => new VoiceTranscript(initial.voice?.turns));
   const [messages, setMessages] = useState<ChatMessage[]>(initial.messages),
@@ -78,7 +87,11 @@ export function VoiceWorkspace({
     [phase, setPhase] = useState(initial.phase),
     [card, setCard] = useState(initial.scorecard),
     [finalBoard, setFinalBoard] = useState(initial.whiteboard),
-    [lost, setLost] = useState(!call && !initial.scorecard);
+    [lost, setLost] = useState(!call && !initial.scorecard),
+    [transcriptStatus, setTranscriptStatus] = useState(
+      voiceTranscriptStatus(initial.voice?.turns ?? []),
+    );
+  const endForLimit = useRef<() => void>(() => {});
   const logRef = useRef<HTMLDivElement>(null),
     saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const timer = useInterviewTimer(
@@ -137,7 +150,8 @@ export function VoiceWorkspace({
     async (turn: VoiceTurn) => {
       const response = await post("turns", turn),
         state = voicePublicSchema.parse(await response.json());
-      pending.current.delete(turn.itemId);
+      pending.current.delete(voiceTurnKey(turn));
+      if (state.transcript?.full) endForLimit.current();
       if (state.phaseIndex !== saved.current.phase.position - 1) {
         const next = {
           id: `voice-stage-${state.phaseIndex}`,
@@ -156,12 +170,17 @@ export function VoiceWorkspace({
   );
   const record = useCallback(
     (turn: VoiceTurn) => {
-      if (turns.current.some((previous) => previous.itemId === turn.itemId))
+      if (
+        turns.current.some(
+          (previous) =>
+            previous.itemId === turn.itemId &&
+            previous.revision >= turn.revision,
+        )
+      )
         return;
-      turns.current = [...turns.current, turn].sort(
-        (a, b) => a.position - b.position,
-      );
-      pending.current.set(turn.itemId, turn);
+      turns.current = latestVoiceTurns([...turns.current, turn]);
+      pending.current.set(voiceTurnKey(turn), turn);
+      setTranscriptStatus(voiceTranscriptStatus(turns.current));
       const complete = turns.current
         .filter((item) => !item.interrupted)
         .map((item) => chatMessageSchema.parse(item));
@@ -213,7 +232,7 @@ export function VoiceWorkspace({
       const result = z
         .object({
           interview: interviewStartSchema,
-          messages: z.array(chatMessageSchema).min(1).max(102),
+          messages: z.array(chatMessageSchema).min(1).max(VOICE_TURN_CAP),
         })
         .parse(await response.json());
       const next = updateSavedInterview(
@@ -344,6 +363,8 @@ export function VoiceWorkspace({
         const result = recorder.accept(event);
         for (const turn of result.turns) record(turn);
         setMessages(recorder.live());
+        if (recorder.status().full && !ending.current)
+          void finish("transcript_limit");
         if (result.usage)
           void post("usage", result.usage).catch(() =>
             setError(
@@ -373,6 +394,10 @@ export function VoiceWorkspace({
           void continueText();
         }
       } catch (cause) {
+        if (cause instanceof VoiceTranscriptLimit) {
+          void finish("transcript_limit");
+          return;
+        }
         setError(
           cause instanceof Error
             ? cause.message
@@ -382,8 +407,13 @@ export function VoiceWorkspace({
         call?.close();
       }
     },
-    [recorder, record, post, call, continueText],
+    [recorder, record, post, call, continueText, finish],
   );
+  useEffect(() => {
+    endForLimit.current = () => {
+      void finish("transcript_limit");
+    };
+  }, [finish]);
   useEffect(() => {
     if (call) return call.subscribe(onEvent);
   }, [call, onEvent]);
@@ -434,10 +464,13 @@ export function VoiceWorkspace({
   }, [timer.expired, ended, finish]);
   useEffect(() => {
     if (!call && !card && !initial.hasEnded) {
-      const task = setTimeout(() => void continueText(), 0);
+      const task = setTimeout(() => {
+        if (recorder.status().full) void finish("transcript_limit");
+        else void continueText();
+      }, 0);
       return () => clearTimeout(task);
     }
-  }, [call, card, initial.hasEnded, continueText]);
+  }, [call, card, initial.hasEnded, continueText, recorder, finish]);
   useEffect(() => () => clearTimeout(saveTimer.current), []);
   async function send(content = draft.trim(), action?: VoiceTurn["action"]) {
     if (!content || !call || busy || ended || timer.isExpiredNow() || lost)
@@ -447,11 +480,21 @@ export function VoiceWorkspace({
       const turn = recorder.typed(content, action);
       record(turn);
       setMessages(recorder.live());
+      if (recorder.status().full) {
+        setDraft("");
+        await persist({ draftText: "" });
+        await finish("transcript_limit");
+        return;
+      }
       await serverQueue.current;
       call.text(turn.itemId, content);
       setDraft("");
       await persist({ draftText: "" });
     } catch (cause) {
+      if (cause instanceof VoiceTranscriptLimit) {
+        void finish("transcript_limit");
+        return;
+      }
       setError(
         cause instanceof Error
           ? cause.message
@@ -572,6 +615,9 @@ export function VoiceWorkspace({
               </button>
             )}
             <p>{VOICE_PRIVACY_COPY}</p>
+            {transcriptStatus.near && (
+              <p role="status">{VOICE_LIMIT_WARNING}</p>
+            )}
             {muted && <p>Muted. The call closes after two quiet minutes.</p>}
             {busy && (
               <p role="status">

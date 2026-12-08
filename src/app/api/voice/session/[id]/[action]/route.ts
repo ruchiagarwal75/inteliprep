@@ -36,7 +36,7 @@ export const POST = voiceApi(
     try {
       const { id, action } = target(request),
         user = voiceUserId();
-      const body = await readJsonBody(request, 20000);
+      const body = await readJsonBody(request, 40000);
       switch (action) {
         case "fallback":
           z.strictObject({}).parse(body);

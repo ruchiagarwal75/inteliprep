@@ -13,6 +13,7 @@ import { withDiagramConsistency } from "@/lib/scorecard-diagram";
 import { scorecardSchema } from "@/lib/scorecard";
 import { createInterviewTiming } from "@/lib/interview-timer";
 import { isCandidateEvidence } from "@/lib/candidate-evidence";
+import { VOICE_TURN_CAP } from "./limits";
 export const voiceBoardInput = z
   .strictObject({
     scene: sceneSchema.optional(),
@@ -25,7 +26,7 @@ export const voiceBoardInput = z
     { message: "Whiteboard images require a current scene" },
   );
 const frozenSchema = voiceBoardInput.safeExtend({
-  messages: z.array(chatMessageSchema).min(1).max(102),
+  messages: z.array(chatMessageSchema).min(1).max(VOICE_TURN_CAP),
   endedAt: z.iso.datetime(),
   stageCount: z.number().int().nonnegative(),
 });

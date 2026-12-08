@@ -1,0 +1,1 @@
+export const MAX_TRANSCRIPT_BYTES = 96_000;

@@ -3,7 +3,7 @@ import { gradingResponse } from "@/lib/grading-response";
 import type { GradingProgressListener } from "@/lib/grading-progress";
 import { trackCurrentInterview } from "@/lib/interview-tracking";
 import { setInterviewReference } from "@/lib/reporting-context";
-import { interviewEndRequestSchema } from "@/lib/interview-end";
+import { parseInterviewEnd } from "@/lib/voice/interview-input";
 import { endInterview, InterviewGradingError } from "@/lib/end-interview";
 import {
   InterviewSessionError,
@@ -21,7 +21,7 @@ export const maxDuration = 210;
 
 async function end(request: Request): Promise<Response> {
   const body = await readJsonBody(request, 4_000_000);
-  const parsed = interviewEndRequestSchema.safeParse(body);
+  const parsed = parseInterviewEnd(body);
   if (!parsed.success)
     return Response.json(
       {

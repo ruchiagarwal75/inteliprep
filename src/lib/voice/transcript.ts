@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { voiceTurnSchema, voiceUsageSchema, type VoiceTurn } from "./protocol";
 import type { ChatMessage } from "@/lib/chat";
+import { VOICE_TURN_CAP, voiceTranscriptStatus } from "./limits";
+import { MAX_TRANSCRIPT_BYTES } from "../transcript-limits";
+import { latestVoiceTurns } from "./limits";
+export class VoiceTranscriptLimit extends Error {}
 const eventSchema = z.object({
   type: z.string(),
   event_id: z.string().max(180).optional(),
@@ -15,6 +19,7 @@ const eventSchema = z.object({
   response_id: z.string().max(180).optional(),
   delta: z.string().optional(),
   transcript: z.string().optional(),
+  content_index: z.number().int().nonnegative().optional(),
   item: z
     .object({ id: z.string().max(180), role: z.string().optional() })
     .optional(),
@@ -58,6 +63,9 @@ type Item = {
   sent: boolean;
   typed: boolean;
   action?: VoiceTurn["action"];
+  revision: number;
+  merged: boolean;
+  parts: Map<number, string>;
 };
 export class VoiceTranscript {
   private items = new Map<string, Item>();
@@ -76,6 +84,9 @@ export class VoiceTranscript {
         sent: true,
         typed: turn.typed,
         action: turn.action,
+        revision: turn.revision,
+        merged: false,
+        parts: new Map([[0, turn.content]]),
       });
   }
   private item(id: string, role: "user" | "assistant") {
@@ -90,8 +101,8 @@ export class VoiceTranscript {
           -1,
           ...Array.from(this.items.values(), (value) => value.position),
         ) + 1;
-      if (position > 100)
-        throw Error(
+      if (position >= VOICE_TURN_CAP)
+        throw new VoiceTranscriptLimit(
           "This interview reached its conversation limit. End it for feedback.",
         );
       item = {
@@ -104,6 +115,9 @@ export class VoiceTranscript {
         interrupted: false,
         sent: false,
         typed: false,
+        revision: 0,
+        merged: false,
+        parts: new Map(),
       };
       this.items.set(id, item);
     }
@@ -112,15 +126,52 @@ export class VoiceTranscript {
   private finish(item: Item, finished: VoiceTurn[]) {
     if (item.sent || !item.done || (!item.played && !item.interrupted)) return;
     if (!item.text.trim() && !item.interrupted) return;
+    const previous = [...this.items.values()].find(
+      (value) => !value.merged && value.position === item.position - 1,
+    );
+    // Merge only confirmed consecutive segments. Late ASR must not reorder a
+    // response already created by the provider, and controls keep their identity.
+    const combine =
+      previous &&
+      previous.sent &&
+      previous.role === item.role &&
+      !previous.interrupted &&
+      !item.interrupted &&
+      !previous.typed &&
+      !item.typed &&
+      !previous.action &&
+      !item.action &&
+      previous.text.length + item.text.length + 2 <= 8000 &&
+      ![...this.items.values()].some((value) => value.position > item.position);
+    const root = combine ? previous : item;
     const turn = voiceTurnSchema.parse({
-      itemId: item.id,
-      role: item.role,
-      content: item.interrupted ? "[Interviewer reply interrupted]" : item.text,
-      position: item.position,
-      interrupted: item.interrupted,
-      typed: item.typed,
-      ...(item.action ? { action: item.action, source: "control" } : {}),
+      itemId: root.id,
+      segmentId: item.id,
+      revision: root.revision + (combine ? 1 : 0),
+      role: root.role,
+      content: combine
+        ? `${root.text}\n\n${item.text}`
+        : root.interrupted
+          ? "[Interviewer reply interrupted]"
+          : root.text,
+      position: root.position,
+      interrupted: root.interrupted,
+      typed: root.typed,
+      ...(root.action ? { action: root.action, source: "control" } : {}),
     });
+    if (
+      voiceTranscriptStatus(latestVoiceTurns([...this.completed(), turn]))
+        .bytes > MAX_TRANSCRIPT_BYTES
+    )
+      throw new VoiceTranscriptLimit(
+        "The transcript is full. Your final unsent answer is kept in browser recovery.",
+      );
+    if (combine) {
+      previous.text = turn.content;
+      previous.revision = turn.revision;
+      item.merged = true;
+      item.position = previous.position;
+    }
     item.sent = true;
     finished.push(turn);
   }
@@ -130,6 +181,17 @@ export class VoiceTranscript {
         "This message reached its length limit. Your completed turns are saved.",
       );
     item.text = text;
+  }
+  private part(item: Item, index: number, text: string, done: boolean) {
+    if (item.sent) return;
+    item.parts.set(index, done ? text : (item.parts.get(index) ?? "") + text);
+    this.setText(
+      item,
+      [...item.parts]
+        .sort(([a], [b]) => a - b)
+        .map(([, value]) => value)
+        .join("\n\n"),
+    );
   }
   interrupt() {
     const finished: VoiceTurn[] = [];
@@ -186,11 +248,13 @@ export class VoiceTranscript {
       this.activeAssistant = id;
       if (event.response_id) this.responses.set(event.response_id, id);
       if (!item.interrupted) {
-        this.setText(
+        this.part(
           item,
+          event.content_index ?? 0,
           event.type.endsWith(".done")
             ? (event.transcript ?? item.text)
-            : item.text + (event.delta ?? ""),
+            : (event.delta ?? ""),
+          event.type.endsWith(".done"),
         );
         if (event.type.endsWith(".done")) item.done = true;
         this.finish(item, turns);
@@ -202,11 +266,13 @@ export class VoiceTranscript {
         event.type === "conversation.item.input_audio_transcription.completed")
     ) {
       const item = this.item(id, "user");
-      this.setText(
+      this.part(
         item,
+        event.content_index ?? 0,
         event.type.endsWith(".completed")
           ? (event.transcript ?? item.text)
-          : item.text + (event.delta ?? ""),
+          : (event.delta ?? ""),
+        event.type.endsWith(".completed"),
       );
       if (event.type.endsWith(".completed")) {
         item.done = true;
@@ -280,7 +346,7 @@ export class VoiceTranscript {
   live(): ChatMessage[] {
     return [...this.items.values()]
       .sort((a, b) => a.position - b.position)
-      .filter((item) => item.text.trim() || item.interrupted)
+      .filter((item) => !item.merged && (item.text.trim() || item.interrupted))
       .map((item) => ({
         role: item.role,
         content: item.interrupted
@@ -293,12 +359,33 @@ export class VoiceTranscript {
   }
   pendingUser() {
     return [...this.items.values()]
-      .filter((item) => item.role === "user" && !item.done && item.text.trim())
+      .filter((item) => item.role === "user" && !item.sent && item.text.trim())
       .map((item) => item.text);
   }
   hasPendingUser() {
     return [...this.items.values()].some(
       (item) => item.role === "user" && !item.done,
     );
+  }
+  status() {
+    return voiceTranscriptStatus(this.completed());
+  }
+  private completed() {
+    return [...this.items.values()]
+      .filter((item) => item.sent && !item.merged)
+      .map((item) =>
+        voiceTurnSchema.parse({
+          itemId: item.id,
+          position: item.position,
+          revision: item.revision,
+          role: item.role,
+          content: item.interrupted
+            ? "[Interviewer reply interrupted]"
+            : item.text,
+          interrupted: item.interrupted,
+          typed: item.typed,
+          ...(item.action ? { action: item.action, source: "control" } : {}),
+        }),
+      );
   }
 }

@@ -15,9 +15,11 @@ import { interviewSessionCheckpoint } from "@/lib/interview-sessions";
 import { INTERVIEW_TRANSCRIPT_CHANGED } from "@/lib/interview-sync";
 import { questionAtEnd } from "@/lib/open-question";
 
-export const MAX_TRANSCRIPT_BYTES = 96_000;
+import { MAX_TRANSCRIPT_BYTES } from "./transcript-limits";
+export { MAX_TRANSCRIPT_BYTES } from "./transcript-limits";
+import { VOICE_TURN_CAP } from "./voice/limits";
 export const transcriptSchema = z.object({
-  messages: z.array(chatMessageSchema).max(102),
+  messages: z.array(chatMessageSchema).max(VOICE_TURN_CAP),
   lastTurn: z
     .object({
       id: z.uuid(),
@@ -84,7 +86,10 @@ export function prepareTranscriptTurn(input: ChatTurnRequest) {
     );
   const messages = [...transcript.messages, input.message];
   // Leave room for a bounded assistant reply and a final confirmed draft.
-  if (messages.length > 99 || size(messages) > MAX_TRANSCRIPT_BYTES - 10_000)
+  if (
+    messages.length > (session.voiceOrigin ? VOICE_TURN_CAP - 1 : 99) ||
+    size(messages) > MAX_TRANSCRIPT_BYTES - 10_000
+  )
     throw new InterviewSessionError(
       "This interview has reached its conversation limit. End it to receive feedback, or start a new interview.",
       409,
@@ -152,7 +157,10 @@ export function verifiedEndMessages(
       INTERVIEW_TRANSCRIPT_CHANGED,
     );
   const result = [...messages, ...extra];
-  if (size(result) > MAX_TRANSCRIPT_BYTES)
+  if (
+    result.length > (session.voiceOrigin ? VOICE_TURN_CAP : 102) ||
+    size(result) > MAX_TRANSCRIPT_BYTES
+  )
     throw new InterviewSessionError(
       "The final answer exceeds this interview's conversation limit. End without including the draft.",
       400,
