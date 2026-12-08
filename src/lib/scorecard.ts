@@ -101,6 +101,7 @@ export const scorecardSchema = z.object({
       startedAt: z.iso.datetime(),
       elapsedSeconds: z.number().int().nonnegative(),
       allowedSeconds: z.number().int().positive(),
+      minimumSeconds: z.number().int().positive().optional(),
       limited: z.boolean(),
       note: z.string().min(1).max(600),
     })

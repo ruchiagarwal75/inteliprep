@@ -24,6 +24,7 @@ export function exportSessionRecord(id: string): SharedSessionRecord {
     checkpoint: {
       id,
       ownerUserId,
+      ...(session.voiceOrigin ? { voiceOrigin: session.voiceOrigin } : {}),
       problemId,
       level,
       phaseIndex,

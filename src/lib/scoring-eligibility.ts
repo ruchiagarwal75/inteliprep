@@ -8,8 +8,10 @@ export function scoringEligibility(
   durationMinutes: InterviewDuration,
   elapsedSeconds: number,
   answeredStages?: number,
+  minimumOverride?: number,
 ) {
-  const minimumSeconds = scoringThresholdSeconds(durationMinutes);
+  const minimumSeconds =
+    minimumOverride ?? scoringThresholdSeconds(durationMinutes);
   const timeReady = elapsedSeconds >= minimumSeconds;
   const stagesReady =
     answeredStages === undefined || answeredStages >= MIN_SCORED_STAGES;

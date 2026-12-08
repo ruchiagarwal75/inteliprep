@@ -64,6 +64,7 @@ export async function gradeInterview(
     timing?: InterviewTiming;
     answeredStageCount?: number;
     onProgress?: GradingProgressListener;
+    voiceOrigin?: boolean;
   },
 ) {
   signal?.throwIfAborted();
@@ -72,6 +73,7 @@ export async function gradeInterview(
       session.timing.durationMinutes,
       scoringElapsedSeconds(session.timing, endedAt),
       session.answeredStageCount,
+      session.voiceOrigin ? 900 : undefined,
     );
     if (!gate.eligible)
       return shortInterviewScorecard(
@@ -116,6 +118,15 @@ export async function gradeInterview(
         : {}),
     },
     candidate_level: level,
+    ...(session?.voiceOrigin
+      ? {
+          interview_duration_minutes: session.timing?.durationMinutes ?? 30,
+          evidence_source:
+            "Client-reported voice transcript, with verified text turns if the call continued in text.",
+          depth_guidance:
+            "Judge depth fairly for this 30 minute interview. Keep the configured rubric and scoring weights. Transcription can contain recognition errors. Interrupted, unheard interviewer text is excluded.",
+        }
+      : {}),
     level_expectations: problem.levels[level].expectations,
     private_rubric: problem.rubric.map(({ area, strong }, areaIndex) => ({
       areaIndex,

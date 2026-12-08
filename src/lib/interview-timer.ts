@@ -1,9 +1,13 @@
 import { z } from "zod";
 
-export const interviewDurationSchema = z.union([
+export const textInterviewDurationSchema = z.union([
   z.literal(1),
   z.literal(45),
   z.literal(60),
+]);
+export const interviewDurationSchema = z.union([
+  textInterviewDurationSchema,
+  z.literal(30),
 ]);
 export type InterviewDuration = z.infer<typeof interviewDurationSchema>;
 export const interviewTimingSchema = z
@@ -24,6 +28,7 @@ export type InterviewTiming = z.infer<typeof interviewTimingSchema>;
 export function interviewWrapUpSeconds(
   durationMinutes: InterviewDuration,
 ): number {
+  if (durationMinutes === 30) return 240;
   return (durationMinutes / 45) * 480;
 }
 

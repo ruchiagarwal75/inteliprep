@@ -53,6 +53,7 @@ export function withSessionContext(
   card: Scorecard,
   timing?: InterviewTiming,
   answeredStageCount?: number,
+  voiceOrigin = false,
 ): Scorecard {
   if (!timing) return card;
 
@@ -62,6 +63,7 @@ export function withSessionContext(
     timing.durationMinutes,
     elapsedSeconds,
     answeredStageCount,
+    voiceOrigin ? 900 : undefined,
   ).eligible;
   return {
     ...card,
@@ -73,10 +75,14 @@ export function withSessionContext(
       startedAt: timing.startedAt,
       elapsedSeconds,
       allowedSeconds,
+      ...(voiceOrigin ? { minimumSeconds: 900 } : {}),
       limited,
-      note: limited
-        ? `Scores need at least a third of the interview time. ${DESIGN_EXPLANATION_RULE}`
-        : "Area feedback reflects the evidence provided during this session. Unexplored areas remain unassessed.",
+      note:
+        limited && voiceOrigin
+          ? `Voice scores need at least 15 minutes. ${DESIGN_EXPLANATION_RULE}`
+          : limited
+            ? `Scores need at least a third of the interview time. ${DESIGN_EXPLANATION_RULE}`
+            : "Area feedback reflects the evidence provided during this session. Unexplored areas remain unassessed.",
     },
   };
 }

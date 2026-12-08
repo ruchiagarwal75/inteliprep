@@ -1,0 +1,491 @@
+import { expect, test } from "@playwright/test";
+import { signIn } from "./fixture-auth";
+import { mkdirSync } from "node:fs";
+import { drawBox } from "./whiteboard-layout-helpers";
+import { savedInterviewSchema } from "../../src/lib/saved-interview";
+import { whiteboardContentKey } from "../../src/lib/whiteboard-snapshot";
+
+declare global {
+  interface Window {
+    voiceTest: {
+      commands: Record<string, unknown>[];
+      emit: (event: unknown) => void;
+      tracks: MediaStreamTrack[];
+    };
+  }
+}
+test.skip(
+  process.env.SHARDLING_VOICE_E2E !== "1",
+  "Run with SHARDLING_VOICE_E2E=1; all provider traffic is mocked.",
+);
+async function fakeDevices(
+  page: import("@playwright/test").Page,
+  blocked = false,
+  iceFails = false,
+) {
+  await page.addInitScript(
+    ({ blocked, iceFails }) => {
+      const state: Window["voiceTest"] = {
+        commands: [],
+        emit: () => {},
+        tracks: [],
+      };
+      Object.defineProperty(window, "voiceTest", { value: state });
+      Object.defineProperty(HTMLMediaElement.prototype, "play", {
+        value: async () => {},
+      });
+      Object.defineProperty(HTMLMediaElement.prototype, "pause", {
+        value: () => {},
+      });
+      Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+        value: async () => {
+          if (blocked) throw new DOMException("Blocked", "NotAllowedError");
+          const context = new AudioContext(),
+            source = context.createOscillator(),
+            destination = context.createMediaStreamDestination(),
+            gain = context.createGain();
+          gain.gain.value = 0.001;
+          source.connect(gain).connect(destination);
+          source.start();
+          state.tracks = destination.stream.getTracks();
+          return destination.stream;
+        },
+      });
+      class Channel {
+        readyState = "connecting";
+        onmessage: ((event: MessageEvent) => void) | null = null;
+        onopen: ((event: Event) => void) | null = null;
+        number = 0;
+        emit(value: unknown) {
+          this.onmessage?.(
+            new MessageEvent("message", { data: JSON.stringify(value) }),
+          );
+        }
+        send(text: string) {
+          const value: Record<string, unknown> = JSON.parse(text);
+          state.commands.push(value);
+          if (value.type === "response.create") {
+            const id = `assistant_${++this.number}`,
+              responseId = `response_${this.number}`;
+            this.emit({ type: "response.created" });
+            this.emit({
+              type: "conversation.item.created",
+              item: { id, role: "assistant" },
+            });
+            this.emit({ type: "output_audio_buffer.started" });
+            this.emit({
+              type: "response.output_audio_transcript.done",
+              item_id: id,
+              response_id: responseId,
+              transcript:
+                this.number === 1
+                  ? "What would you clarify before starting your design?"
+                  : "How would you test permission changes?",
+            });
+            this.emit({
+              type: "response.done",
+              response: {
+                id: responseId,
+                status: "completed",
+                usage: {
+                  input_token_details: { audio_tokens: 10, text_tokens: 20 },
+                  output_token_details: { audio_tokens: 15, text_tokens: 10 },
+                },
+              },
+            });
+            setTimeout(
+              () =>
+                this.emit({
+                  type: "output_audio_buffer.stopped",
+                  response_id: responseId,
+                }),
+              30,
+            );
+          }
+        }
+      }
+      class Peer extends EventTarget {
+        iceGatheringState = "new";
+        connectionState = "new";
+        localDescription: { sdp: string } | null = null;
+        channel = new Channel();
+        ontrack: ((event: unknown) => void) | null = null;
+        onconnectionstatechange: (() => void) | null = null;
+        constructor() {
+          super();
+          state.emit = (event) => this.channel.emit(event);
+        }
+        createDataChannel() {
+          return this.channel;
+        }
+        addTrack() {}
+        async createOffer() {
+          return { type: "offer", sdp: "v=0\r\nsynthetic-offer" };
+        }
+        async setLocalDescription(value: { sdp: string }) {
+          this.localDescription = value;
+          setTimeout(() => {
+            this.dispatchEvent(
+              Object.assign(new Event("icecandidate"), {
+                candidate: iceFails
+                  ? null
+                  : {
+                      candidate: "candidate:1 1 UDP 1 192.0.2.1 1000 typ srflx",
+                    },
+              }),
+            );
+            this.iceGatheringState = "complete";
+            this.dispatchEvent(new Event("icegatheringstatechange"));
+          }, 10);
+        }
+        async setRemoteDescription() {
+          this.connectionState = "connected";
+          this.channel.readyState = "open";
+          setTimeout(() => this.channel.onopen?.(new Event("open")), 20);
+        }
+        close() {
+          this.connectionState = "closed";
+          this.onconnectionstatechange?.();
+        }
+      }
+      Object.defineProperty(window, "RTCPeerConnection", { value: Peer });
+    },
+    { blocked, iceFails },
+  );
+}
+async function mockCall(page: import("@playwright/test").Page) {
+  let id = "",
+    startedAt = "";
+  const turns: Record<string, unknown>[] = [];
+  await page.route("**/api/voice/session", async (route) => {
+    const body = route.request().postDataJSON();
+    id = body.mockId;
+    startedAt = new Date().toISOString();
+    await route.fulfill({
+      json: {
+        mockId: id,
+        state: "active",
+        startedAt,
+        serverTime: startedAt,
+        deadlineAt: new Date(Date.parse(startedAt) + 1800000).toISOString(),
+        phaseIndex: 0,
+        voiceSeconds: 0,
+        refundStatus: "none",
+        answer: "v=0\r\nsynthetic-answer",
+      },
+    });
+  });
+  await page.route("**/api/voice/session/*/*", async (route) => {
+    const action = new URL(route.request().url()).pathname.split("/").at(-1),
+      body = route.request().postDataJSON();
+    const state = {
+      mockId: id,
+      state: "active",
+      startedAt,
+      serverTime: new Date().toISOString(),
+      deadlineAt: new Date(Date.parse(startedAt) + 1800000).toISOString(),
+      phaseIndex: 0,
+      voiceSeconds: 1,
+      refundStatus: "none",
+    };
+    if (action === "turns") turns.push(body);
+    if (action === "grade") {
+      await route.fulfill({
+        json: {
+          scorecard: {
+            problemId: "enterprise-rag-assistant",
+            level: "mid",
+            problemTitle: "Design an enterprise RAG assistant",
+            endedAt: new Date().toISOString(),
+            summary: "No score was generated for this session.",
+            signal: "insufficient_evidence",
+            notScoredReason: "too_short",
+            session: {
+              startedAt,
+              elapsedSeconds: 5,
+              allowedSeconds: 1800,
+              minimumSeconds: 900,
+              limited: true,
+              note: "Voice scores need at least 15 minutes.",
+            },
+            areas: [
+              "Requirements and estimation",
+              "Ingestion and retrieval",
+              "Grounded answers and citations",
+              "Freshness and reliability",
+              "Cost, operations and evolution",
+              "Evaluation and quality",
+              "Safety and security",
+            ].map((area) => ({
+              area,
+              score: null,
+              rationale: "Not enough evidence.",
+              evidence: [],
+            })),
+            strengths: [],
+            gaps: [],
+            nextPractice: {
+              problemId: "enterprise-rag-assistant",
+              title: "Design an enterprise RAG assistant",
+              focus: "Explain your design.",
+            },
+          },
+        },
+      });
+      return;
+    }
+    await route.fulfill({ json: state });
+  });
+  return turns;
+}
+test("blocked mic cannot reach a credit request", async ({ page, context }) => {
+  await signIn(context, "voiceQa");
+  await fakeDevices(page, true);
+  let starts = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/voice/session") starts++;
+  });
+  await page.goto("/interview/voice");
+  await page
+    .getByRole("button", { name: "Check microphone and connection" })
+    .click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Microphone access is blocked" }),
+  ).toContainText("Microphone access is blocked");
+  await expect(
+    page.getByRole("button", {
+      name: "Start voice interview (1 credit)",
+      exact: true,
+    }),
+  ).toBeDisabled();
+  expect(starts).toBe(0);
+});
+test("failed WebRTC check cannot reach a credit request", async ({
+  page,
+  context,
+}) => {
+  await signIn(context, "voiceQa");
+  await fakeDevices(page, false, true);
+  let starts = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/voice/session") starts++;
+  });
+  await page.goto("/interview/voice");
+  await page
+    .getByRole("button", { name: "Check microphone and connection" })
+    .click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "WebRTC could not reach" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", {
+      name: "Start voice interview (1 credit)",
+      exact: true,
+    }),
+  ).toBeDisabled();
+  expect(starts).toBe(0);
+});
+test("mocked call supports typing, mute, interruption, board saving and the existing scorecard", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(120000);
+  await signIn(context, "voiceQa");
+  await fakeDevices(page);
+  const turns = await mockCall(page);
+  await page.goto("/mock");
+  await page
+    .getByRole("link", { name: "Start 30 min voice interview (1 credit)" })
+    .click();
+  await page
+    .getByRole("button", { name: "Check microphone and connection" })
+    .click();
+  await expect(
+    page.getByText("Microphone and WebRTC checks passed."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Play test sound" }).click();
+  await page
+    .getByRole("button", {
+      name: "Start voice interview (1 credit)",
+      exact: true,
+    })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "End call", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("What would you clarify before starting your design?", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page
+    .getByLabel("Type an answer")
+    .fill("I would filter documents using the employee permissions.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect
+    .poll(() =>
+      turns.some((turn) => turn.role === "user" && turn.typed === true),
+    )
+    .toBe(true);
+  await page.getByRole("button", { name: "Mute", exact: true }).click();
+  expect(
+    await page.evaluate(() =>
+      window.voiceTest.tracks.every((track) => !track.enabled),
+    ),
+  ).toBe(true);
+  const responses = await page.evaluate(
+    () =>
+      window.voiceTest.commands.filter(
+        (command) => command.type === "response.create",
+      ).length,
+  );
+  await page
+    .getByLabel("Type an answer")
+    .fill("I would test stale access after a revoke.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  expect(
+    await page.evaluate(
+      () =>
+        window.voiceTest.commands.filter(
+          (command) => command.type === "response.create",
+        ).length,
+    ),
+  ).toBe(responses);
+  await page.getByRole("button", { name: "Unmute", exact: true }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          window.voiceTest.commands.filter(
+            (command) => command.type === "response.create",
+          ).length,
+      ),
+    )
+    .toBe(responses + 1);
+  await page.evaluate(() => {
+    window.voiceTest.emit({
+      type: "conversation.item.created",
+      item: { id: "interrupted", role: "assistant" },
+    });
+    window.voiceTest.emit({
+      type: "response.output_audio_transcript.done",
+      item_id: "interrupted",
+      response_id: "interrupt-response",
+      transcript: "These words were never heard.",
+    });
+    window.voiceTest.emit({ type: "input_audio_buffer.speech_started" });
+    window.voiceTest.emit({ type: "input_audio_buffer.speech_stopped" });
+  });
+  await expect
+    .poll(() => turns.some((turn) => turn.interrupted === true))
+    .toBe(true);
+  expect(
+    turns.find((turn) => turn.interrupted === true)?.content,
+  ).not.toContain("never heard");
+  await expect(page.locator(".excalidraw canvas").first()).toBeVisible();
+  await drawBox(page, 120, 160, 160, 100, "Permission filter");
+  await expect
+    .poll(async () => {
+      const saved = await savedVoice(page);
+      return (
+        saved.whiteboard.elements.some(
+          (element) => element.type === "rectangle" && !element.isDeleted,
+        ) &&
+        saved.whiteboard.elements.some(
+          (element) =>
+            element.type === "text" &&
+            element.originalText === "Permission filter",
+        )
+      );
+    })
+    .toBe(true);
+  const beforeBoard = (await savedVoice(page)).whiteboard;
+  mkdirSync("artifacts/voice-a", { recursive: true });
+  await page.screenshot({ path: "artifacts/voice-a/call.png" });
+  await page.evaluate(() => {
+    window.voiceTest.emit({
+      type: "input_audio_buffer.speech_started",
+      item_id: "final-answer",
+    });
+    window.voiceTest.emit({
+      type: "conversation.item.input_audio_transcription.delta",
+      item_id: "final-answer",
+      delta: "My final tradeoff",
+    });
+    setTimeout(
+      () =>
+        window.voiceTest.emit({
+          type: "conversation.item.input_audio_transcription.completed",
+          item_id: "final-answer",
+          transcript: "My final tradeoff is consistency over availability.",
+        }),
+      1800,
+    );
+  });
+  await page.getByRole("button", { name: "End call", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Too short to score" }),
+  ).toBeVisible();
+  await expect(page.getByText(/at least 15 minutes/)).toBeVisible();
+  expect(
+    turns.some(
+      (turn) =>
+        turn.content === "My final tradeoff is consistency over availability.",
+    ),
+  ).toBe(true);
+  const endedBoard = (await savedVoice(page)).whiteboard;
+  expect(whiteboardContentKey(endedBoard)).toBe(
+    whiteboardContentKey(beforeBoard),
+  );
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Too short to score" }),
+  ).toBeVisible();
+  expect((await savedVoice(page)).whiteboard).toEqual(endedBoard);
+  await page.screenshot({ path: "artifacts/voice-a/scorecard.png" });
+});
+async function savedVoice(page: import("@playwright/test").Page) {
+  const value: unknown = await page.evaluate(async () => {
+    const id = location.pathname.split("/")[2],
+      name = (await indexedDB.databases()).find((entry) =>
+        entry.name?.endsWith(":f0880000-0000-4000-8000-000000000001"),
+      )?.name;
+    if (!name) throw Error("Voice save missing");
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(name);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      return await new Promise((resolve, reject) => {
+        const request = db
+          .transaction("interviews")
+          .objectStore("interviews")
+          .get(id ?? "");
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    } finally {
+      db.close();
+    }
+  });
+  return savedInterviewSchema.parse(value);
+}
+test("mobile sees the supported-browser message without a voice start", async ({
+  page,
+  context,
+}) => {
+  await signIn(context, "voiceQa");
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, "userAgent", {
+      value: "Mozilla iPhone Mobile Safari/605.1",
+    }),
+  );
+  await page.goto("/mock");
+  await expect(
+    page.getByText("Voice needs desktop Chrome, Edge or Safari."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Start 30 min voice interview (1 credit)" }),
+  ).toHaveCount(0);
+});

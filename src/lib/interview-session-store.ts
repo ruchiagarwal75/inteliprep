@@ -19,6 +19,7 @@ import {
 export type Session = InterviewSelection & {
   id: string;
   ownerUserId?: string;
+  voiceOrigin?: true;
   phaseIndex: number;
   coveredCriteria: number[];
   updatedAt: number;

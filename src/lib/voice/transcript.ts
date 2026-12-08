@@ -1,0 +1,304 @@
+import { z } from "zod";
+import { voiceTurnSchema, voiceUsageSchema, type VoiceTurn } from "./protocol";
+import type { ChatMessage } from "@/lib/chat";
+const eventSchema = z.object({
+  type: z.string(),
+  event_id: z.string().max(180).optional(),
+  usage: z
+    .object({
+      seconds: z.number().nonnegative().optional(),
+      input_tokens: z.number().nonnegative().optional(),
+      output_tokens: z.number().nonnegative().optional(),
+    })
+    .optional(),
+  item_id: z.string().max(180).optional(),
+  response_id: z.string().max(180).optional(),
+  delta: z.string().optional(),
+  transcript: z.string().optional(),
+  item: z
+    .object({ id: z.string().max(180), role: z.string().optional() })
+    .optional(),
+  response: z
+    .object({
+      id: z.string().optional(),
+      status: z.string().optional(),
+      usage: z
+        .object({
+          input_token_details: z
+            .object({
+              audio_tokens: z.number().optional(),
+              text_tokens: z.number().optional(),
+              cached_tokens_details: z
+                .object({
+                  audio_tokens: z.number().optional(),
+                  text_tokens: z.number().optional(),
+                })
+                .optional(),
+            })
+            .optional(),
+          output_token_details: z
+            .object({
+              audio_tokens: z.number().optional(),
+              text_tokens: z.number().optional(),
+            })
+            .optional(),
+        })
+        .optional(),
+    })
+    .optional(),
+});
+type Item = {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  position: number;
+  done: boolean;
+  played: boolean;
+  interrupted: boolean;
+  sent: boolean;
+  typed: boolean;
+  action?: VoiceTurn["action"];
+};
+export class VoiceTranscript {
+  private items = new Map<string, Item>();
+  private activeAssistant?: string;
+  private responses = new Map<string, string>();
+  constructor(turns: VoiceTurn[] = []) {
+    for (const turn of turns)
+      this.items.set(turn.itemId, {
+        id: turn.itemId,
+        role: turn.role,
+        text: turn.content,
+        position: turn.position,
+        done: true,
+        played: true,
+        interrupted: turn.interrupted,
+        sent: true,
+        typed: turn.typed,
+        action: turn.action,
+      });
+  }
+  private item(id: string, role: "user" | "assistant") {
+    let item = this.items.get(id);
+    if (item && item.role !== role)
+      throw Error(
+        "A transcript item changed speaker unexpectedly. Your completed turns are saved.",
+      );
+    if (!item) {
+      const position =
+        Math.max(
+          -1,
+          ...Array.from(this.items.values(), (value) => value.position),
+        ) + 1;
+      if (position > 100)
+        throw Error(
+          "This interview reached its conversation limit. End it for feedback.",
+        );
+      item = {
+        id,
+        role,
+        text: "",
+        position,
+        done: false,
+        played: false,
+        interrupted: false,
+        sent: false,
+        typed: false,
+      };
+      this.items.set(id, item);
+    }
+    return item;
+  }
+  private finish(item: Item, finished: VoiceTurn[]) {
+    if (item.sent || !item.done || (!item.played && !item.interrupted)) return;
+    if (!item.text.trim() && !item.interrupted) return;
+    const turn = voiceTurnSchema.parse({
+      itemId: item.id,
+      role: item.role,
+      content: item.interrupted ? "[Interviewer reply interrupted]" : item.text,
+      position: item.position,
+      interrupted: item.interrupted,
+      typed: item.typed,
+      ...(item.action ? { action: item.action, source: "control" } : {}),
+    });
+    item.sent = true;
+    finished.push(turn);
+  }
+  private setText(item: Item, text: string) {
+    if (text.length > 8000)
+      throw Error(
+        "This message reached its length limit. Your completed turns are saved.",
+      );
+    item.text = text;
+  }
+  interrupt() {
+    const finished: VoiceTurn[] = [];
+    const item = this.activeAssistant
+      ? this.items.get(this.activeAssistant)
+      : undefined;
+    if (item && !item.played) {
+      item.interrupted = true;
+      item.done = true;
+      this.finish(item, finished);
+    }
+    return finished;
+  }
+  typed(content: string, action?: VoiceTurn["action"]) {
+    const id = `msg_${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`,
+      item = this.item(id, "user");
+    this.setText(item, content);
+    item.done = true;
+    item.played = true;
+    item.typed = true;
+    item.action = action;
+    const finished: VoiceTurn[] = [];
+    this.finish(item, finished);
+    return finished[0];
+  }
+  accept(input: unknown) {
+    const parsed = eventSchema.safeParse(input);
+    const turns: VoiceTurn[] = [];
+    if (!parsed.success) return { turns };
+    const event = parsed.data;
+    const id = event.item_id ?? event.item?.id;
+    if (
+      id &&
+      (event.type === "input_audio_buffer.speech_started" ||
+        event.type === "input_audio_buffer.committed")
+    )
+      this.item(id, "user");
+    if (
+      (event.type === "conversation.item.created" ||
+        event.type === "conversation.item.added" ||
+        event.type === "response.output_item.added") &&
+      event.item &&
+      (event.item.role === "assistant" || event.item.role === "user")
+    ) {
+      const item = this.item(event.item.id, event.item.role);
+      if (item.role === "assistant") this.activeAssistant = item.id;
+    }
+    if (
+      id &&
+      (event.type === "response.output_audio_transcript.delta" ||
+        event.type === "response.output_audio_transcript.done")
+    ) {
+      const item = this.item(id, "assistant");
+      this.activeAssistant = id;
+      if (event.response_id) this.responses.set(event.response_id, id);
+      if (!item.interrupted) {
+        this.setText(
+          item,
+          event.type.endsWith(".done")
+            ? (event.transcript ?? item.text)
+            : item.text + (event.delta ?? ""),
+        );
+        if (event.type.endsWith(".done")) item.done = true;
+        this.finish(item, turns);
+      }
+    }
+    if (
+      id &&
+      (event.type === "conversation.item.input_audio_transcription.delta" ||
+        event.type === "conversation.item.input_audio_transcription.completed")
+    ) {
+      const item = this.item(id, "user");
+      this.setText(
+        item,
+        event.type.endsWith(".completed")
+          ? (event.transcript ?? item.text)
+          : item.text + (event.delta ?? ""),
+      );
+      if (event.type.endsWith(".completed")) {
+        item.done = true;
+        item.played = true;
+        this.finish(item, turns);
+      }
+    }
+    if (
+      event.type === "input_audio_buffer.speech_started" ||
+      event.type === "output_audio_buffer.cleared"
+    )
+      turns.push(...this.interrupt());
+    if (
+      id &&
+      event.type === "conversation.item.input_audio_transcription.failed"
+    )
+      this.item(id, "user").done = true;
+    if (event.type === "output_audio_buffer.stopped") {
+      const key =
+          (event.response_id && this.responses.get(event.response_id)) ||
+          this.activeAssistant,
+        item = key ? this.items.get(key) : undefined;
+      if (item) {
+        item.played = true;
+        this.finish(item, turns);
+      }
+    }
+    const usage =
+      event.type === "response.done" &&
+      event.response?.id &&
+      event.response.usage
+        ? voiceUsageSchema.parse({
+            responseId: event.response.id,
+            audioIn:
+              event.response.usage.input_token_details?.audio_tokens ?? 0,
+            cachedAudioIn:
+              event.response.usage.input_token_details?.cached_tokens_details
+                ?.audio_tokens ?? 0,
+            audioOut:
+              event.response.usage.output_token_details?.audio_tokens ?? 0,
+            textIn: event.response.usage.input_token_details?.text_tokens ?? 0,
+            cachedTextIn:
+              event.response.usage.input_token_details?.cached_tokens_details
+                ?.text_tokens ?? 0,
+            textOut:
+              event.response.usage.output_token_details?.text_tokens ?? 0,
+          })
+        : undefined;
+    return {
+      turns,
+      usage,
+      transcriptionUsage:
+        event.type ===
+          "conversation.item.input_audio_transcription.completed" &&
+        event.usage &&
+        id
+          ? {
+              eventId: event.event_id ?? id,
+              seconds: event.usage.seconds,
+              inputTokens: event.usage.input_tokens ?? 0,
+              outputTokens: event.usage.output_tokens ?? 0,
+            }
+          : undefined,
+      type: event.type,
+      failed:
+        event.type === "error" ||
+        event.type === "conversation.item.input_audio_transcription.failed" ||
+        event.response?.status === "failed",
+    };
+  }
+  live(): ChatMessage[] {
+    return [...this.items.values()]
+      .sort((a, b) => a.position - b.position)
+      .filter((item) => item.text.trim() || item.interrupted)
+      .map((item) => ({
+        role: item.role,
+        content: item.interrupted
+          ? "[Interviewer reply interrupted]"
+          : item.text,
+        ...(item.action
+          ? { action: item.action, source: "control" as const }
+          : {}),
+      }));
+  }
+  pendingUser() {
+    return [...this.items.values()]
+      .filter((item) => item.role === "user" && !item.done && item.text.trim())
+      .map((item) => item.text);
+  }
+  hasPendingUser() {
+    return [...this.items.values()].some(
+      (item) => item.role === "user" && !item.done,
+    );
+  }
+}

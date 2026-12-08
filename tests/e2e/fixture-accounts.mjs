@@ -2,6 +2,10 @@ import { bossAccounts } from "./boss-fixture.mjs";
 import { welcomeAccounts } from "./welcome-fixture.mjs";
 // Each independent story has its own account and real request-limit budget.
 export const fixtureAccounts = {
+  voiceQa: {
+    id: "f0880000-0000-4000-8000-000000000001",
+    email: "voice-qa@example.invalid",
+  },
   guestHomeIntro: {
     id: "f0770000-0000-4000-8000-000000000005",
     email: "guest-home-intro@example.invalid",

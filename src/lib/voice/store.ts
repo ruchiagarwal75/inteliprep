@@ -14,6 +14,7 @@ import {
   voicePublicSchema,
   voiceTurnSchema,
   voiceUsageSchema,
+  voiceTranscriptionUsageSchema,
   type VoiceEndReason,
 } from "./protocol";
 import { chatMessageSchema } from "@/lib/chat";
@@ -54,6 +55,7 @@ export function publicVoiceSession(row: VoiceRow) {
     mockId: row.mock_id,
     state: row.state,
     startedAt: row.setup_at.toISOString(),
+    serverTime: new Date().toISOString(),
     deadlineAt: new Date(
       row.setup_at.getTime() + row.duration_minutes * 60000,
     ).toISOString(),
@@ -150,7 +152,9 @@ export async function stopVoiceSession(
     const previous = await ownedVoiceSession(sql, userId, id);
     if (!previous.voice_ended_at) {
       const early =
-        Date.now() - previous.setup_at.getTime() <= 180000 &&
+        (["setup_error", "connection_timeout"].includes(reason) ||
+          !previous.connected_at ||
+          Date.now() - previous.setup_at.getTime() <= 180000) &&
         [
           "setup_error",
           "connection_timeout",
@@ -160,11 +164,13 @@ export async function stopVoiceSession(
         ].includes(reason);
       if (early) await refundVoiceCredit(sql, userId, id, "refund_early_error");
       const nextState =
-        reason === "dropped" || reason === "idle"
-          ? "text"
-          : reason === "setup_error" || reason === "connection_timeout"
-            ? "ended"
-            : "ending";
+        reason === "dropped" && early
+          ? "ending"
+          : reason === "dropped" || reason === "idle"
+            ? "text"
+            : reason === "setup_error" || reason === "connection_timeout"
+              ? "ended"
+              : "ending";
       await sql`update interview_admin.voice_sessions set voice_ended_at=now(),ended_at=case when ${nextState}='text' then null else least(now(),setup_at+interval '30 minutes') end,end_reason=${reason},state=${nextState},total_voice_seconds=greatest(0,floor(extract(epoch from now()-setup_at)))::int,refund_status=${early ? "early" : "none"},hangup_due=(call_id is not null) where mock_id=${id}`;
     }
     if (hungUp)
@@ -280,6 +286,18 @@ export async function recordVoiceActivity(userId: string, id: string) {
   return withPlayer(userId, async (sql) => {
     await ownedVoiceSession(sql, userId, id);
     await sql`update interview_admin.voice_sessions set last_audio_at=now() where mock_id=${id} and voice_ended_at is null`;
+    return { saved: true, source: "client_reported" };
+  });
+}
+export async function saveVoiceTranscriptionUsage(
+  userId: string,
+  id: string,
+  input: unknown,
+) {
+  const value = voiceTranscriptionUsageSchema.parse(input);
+  return withPlayer(userId, async (sql) => {
+    await ownedVoiceSession(sql, userId, id);
+    await sql`insert into interview_admin.voice_session_events(id,mock_id,user_id,environment,event_key,kind,payload) values(${randomUUID()},${id},${userId},${reportingEnvironment()},${value.eventId},'transcription_usage',${sql.json(value)}) on conflict do nothing`;
     return { saved: true, source: "client_reported" };
   });
 }

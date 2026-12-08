@@ -28,6 +28,32 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("separate end-of-interview grading", () => {
+  it("keeps voice at fifteen minutes and two stages, and supplies thirty-minute depth context only for voice", async () => {
+    const at = (seconds: number, stages: number) =>
+      gradeInterview(
+        problem,
+        "mid",
+        gradingSnapshot,
+        endedAtFixture,
+        undefined,
+        {
+          timing: createInterviewTiming(
+            30,
+            Date.parse(endedAtFixture) - seconds * 1000,
+          ),
+          answeredStageCount: stages,
+          voiceOrigin: true,
+        },
+      );
+    expect((await at(899, 2)).notScoredReason).toBe("too_short");
+    expect((await at(900, 1)).notScoredReason).toBe("insufficient_stages");
+    expect(mocks.create).not.toHaveBeenCalled();
+    await at(900, 2);
+    const data = JSON.parse(mocks.create.mock.calls[0][0].input[0].content);
+    expect(data.interview_duration_minutes).toBe(30);
+    expect(data.evidence_source).toContain("Client-reported");
+    expect(data.private_rubric[0].strong).toBe(problem.rubric[0].strong);
+  });
   it("uses the separate Sol grader with bounded low reasoning and structured output", async () => {
     vi.stubEnv("OPENAI_SCORECARD_MODEL", "gpt-6.1-sol");
     vi.stubEnv("OPENAI_SCORECARD_REASONING_EFFORT", "high");

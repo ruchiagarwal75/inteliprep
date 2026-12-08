@@ -17,8 +17,12 @@ export function ShortInterviewResult({ scorecard }: { scorecard: Scorecard }) {
       {session && (
         <p>
           You practiced for {elapsedInWords(session.elapsedSeconds)}. Interviews
-          need at least {scoringMinimumInWords(session.allowedSeconds / 60)} to
-          get a score. {DESIGN_EXPLANATION_RULE}
+          need at least{" "}
+          {scoringMinimumInWords(
+            session.allowedSeconds / 60,
+            session.minimumSeconds,
+          )}{" "}
+          to get a score. {DESIGN_EXPLANATION_RULE}
         </p>
       )}
       {scorecard.summary ===

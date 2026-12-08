@@ -16,6 +16,7 @@ export const sessionCheckpointSchema = interviewSelectionSchema
   .extend({
     id: z.uuid(),
     ownerUserId: z.uuid().optional(),
+    voiceOrigin: z.literal(true).optional(),
     timing: interviewTimingSchema.optional(),
     phaseEnteredAt: z.iso.datetime().optional(),
     openQuestion: z.string().max(1200).optional(),

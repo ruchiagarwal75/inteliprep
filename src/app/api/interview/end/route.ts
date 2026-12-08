@@ -14,6 +14,7 @@ import { openSharedSession } from "@/lib/shared-interview-session";
 import { BetaUnavailableError } from "@/lib/beta-config";
 import { verifiedEndMessages } from "@/lib/interview-transcript";
 import { getProblem } from "@/lib/problems";
+import { getCachedSession } from "@/lib/interview-session-store";
 
 export const runtime = "nodejs";
 export const maxDuration = 210;
@@ -66,7 +67,8 @@ async function end(request: Request): Promise<Response> {
       );
       await shared.persist();
       await trackCurrentInterview(parsed.data.sessionId);
-      await observeMockCompletion(parsed.data.sessionId, scorecard);
+      if (!getCachedSession(parsed.data.sessionId)?.voiceOrigin)
+        await observeMockCompletion(parsed.data.sessionId, scorecard);
       return Response.json(
         {
           ended: true,

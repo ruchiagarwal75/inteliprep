@@ -2,12 +2,14 @@ import { z } from "zod";
 import { voiceApi, voiceUserId } from "@/lib/voice/api";
 import { ApiRequestError, readJsonBody } from "@/lib/api-request";
 import { voiceEndInput } from "@/lib/voice/protocol";
+import { voiceTextFallback } from "@/lib/voice/text-fallback";
 import {
   connectVoiceSession,
   getVoiceSession,
   recordVoiceActivity,
   saveVoiceTurn,
   saveVoiceUsage,
+  saveVoiceTranscriptionUsage,
   stopVoiceSession,
 } from "@/lib/voice/store";
 export const runtime = "nodejs";
@@ -36,6 +38,9 @@ export const POST = voiceApi(
         user = voiceUserId();
       const body = await readJsonBody(request, 20000);
       switch (action) {
+        case "fallback":
+          z.strictObject({}).parse(body);
+          return Response.json(await voiceTextFallback(user, id));
         case "connected":
           z.strictObject({}).parse(body);
           return Response.json(await connectVoiceSession(user, id));
@@ -47,6 +52,10 @@ export const POST = voiceApi(
           return Response.json(await saveVoiceTurn(user, id, body));
         case "usage":
           return Response.json(await saveVoiceUsage(user, id, body));
+        case "transcription-usage":
+          return Response.json(
+            await saveVoiceTranscriptionUsage(user, id, body),
+          );
         case "activity":
           z.strictObject({ audio: z.literal(true) }).parse(body);
           return Response.json(await recordVoiceActivity(user, id));

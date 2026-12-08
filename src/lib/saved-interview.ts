@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { boundedChatDraft } from "@/lib/chat-draft";
+import { voiceTurnSchema } from "./voice/protocol";
 import {
   interviewStartSchema,
   type InterviewStart,
@@ -69,6 +70,12 @@ const nativeSceneSchema = z.custom<WhiteboardScene>(
 export const savedInterviewSchema = z
   .object({
     version: z.literal(1),
+    voice: z
+      .object({
+        source: z.literal("client_reported"),
+        turns: z.array(voiceTurnSchema).max(101),
+      })
+      .optional(),
     id: z.uuid(),
     revision: z.uuid(),
     createdAt: z.iso.datetime(),
@@ -125,6 +132,7 @@ export type InterviewSaveUpdate = Partial<
     | "draftText"
     | "endedAt"
     | "gradingError"
+    | "voice"
   >
 > & { resumeToken?: string };
 export type SavedInterviewSummary = Pick<

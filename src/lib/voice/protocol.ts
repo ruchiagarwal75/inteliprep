@@ -12,6 +12,7 @@ export const voicePublicSchema = z.object({
   mockId: z.uuid(),
   state: z.enum(["setting_up", "active", "text", "ending", "ended"]),
   startedAt: z.iso.datetime(),
+  serverTime: z.iso.datetime(),
   deadlineAt: z.iso.datetime(),
   phaseIndex: z.number().int().min(0).max(4),
   voiceSeconds: z.number().int().nonnegative(),
@@ -52,3 +53,9 @@ export const voiceEndInput = z.strictObject({
   reason: z.enum(["user_end", "idle", "deadline", "client_error", "dropped"]),
 });
 export type VoiceEndReason = z.infer<typeof voiceEndInput>["reason"];
+export const voiceTranscriptionUsageSchema = z.strictObject({
+  eventId: z.string().min(1).max(180),
+  seconds: z.number().min(0).max(2100).optional(),
+  inputTokens: tokens.default(0),
+  outputTokens: tokens.default(0),
+});

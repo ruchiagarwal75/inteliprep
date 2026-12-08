@@ -60,6 +60,10 @@ const env = {
   INTELIPREP_ALLOW_TEST_INTERVIEWS: "0",
   NEXT_PUBLIC_ENABLE_TEST_INTERVIEWS: "0",
   OPENAI_KEY: "ci-fake-model-key",
+  OPENAI_VOICE_API_KEY: "",
+  VOICE_MOCK_ENABLED:
+    process.env.SHARDLING_VOICE_E2E === "1" ? "true" : "false",
+  CRON_SECRET: "synthetic-cron-secret-for-browser-tests-only",
   OPENAI_BASE_URL: fixtureOrigin + "/v1",
   OPENAI_MODEL: "gpt-6.1-sol",
   OPENAI_SCORECARD_MODEL: "gpt-6.1-sol",

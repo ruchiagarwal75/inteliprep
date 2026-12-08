@@ -3,7 +3,8 @@ import { requireCandidateIdentity } from "@/lib/candidate-auth";
 import { voiceEnabled } from "@/lib/voice/config";
 import { voiceBalance } from "@/lib/voice/credits";
 import { CandidateAccountProvider } from "@/components/candidate-account-provider";
-import { VoicePreflight } from "@/components/voice/preflight";
+import { VoiceLauncher } from "@/components/voice/launcher";
+import { getProblem } from "@/lib/problems";
 export const dynamic = "force-dynamic";
 export default async function VoicePage() {
   if (!voiceEnabled()) notFound();
@@ -11,9 +12,13 @@ export default async function VoicePage() {
   if (!userId) redirect("/sign-in");
   return (
     <CandidateAccountProvider userId={userId}>
-      <main className="practice-page">
-        <VoicePreflight balance={await voiceBalance(userId)} />
-      </main>
+      <VoiceLauncher
+        balance={await voiceBalance(userId)}
+        opening={
+          getProblem("enterprise-rag-assistant")?.levels.mid.openingMessage ??
+          "What would you clarify before starting your design?"
+        }
+      />
     </CandidateAccountProvider>
   );
 }

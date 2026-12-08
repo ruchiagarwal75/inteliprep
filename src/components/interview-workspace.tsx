@@ -20,6 +20,12 @@ import { withMascotTest } from "@/lib/mascot-timing";
 import { interviewHref } from "@/lib/interview-navigation";
 import { nextInterviewSelection } from "@/lib/interview-restart";
 import { remainingInterviewSeconds } from "@/lib/interview-timer";
+import dynamic from "next/dynamic";
+const VoiceWorkspace = dynamic(() =>
+  import("@/components/voice/workspace").then(
+    (module) => module.VoiceWorkspace,
+  ),
+);
 
 const emptyBoard: WhiteboardScene = {
   elements: [],
@@ -135,6 +141,7 @@ export function InterviewWorkspace({
         onChoice={setBriefChoice}
       />
     );
+  if (library.opened.voice) return <VoiceWorkspace initial={library.opened} />;
   return (
     <InterviewSessionWorkspace
       key={library.opened?.revision ?? "setup"}

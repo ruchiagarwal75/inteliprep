@@ -1,0 +1,79 @@
+.workspace {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  overflow: hidden;
+}
+.header,
+.callbar {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.header h1 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin-right: auto;
+}
+.callbar {
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  padding: 0.75rem;
+}
+.callbar p {
+  flex-basis: 100%;
+  font-size: 0.8rem;
+}
+.panels {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 0.75rem;
+  flex: 1;
+  min-height: 0;
+}
+.results {
+  overflow: auto;
+  min-height: 0;
+  padding: 1rem;
+  display: grid;
+  gap: 1rem;
+}
+.results > section:last-child {
+  height: 32rem;
+}
+.speaking {
+  font-weight: 700;
+  color: var(--accent);
+}
+.composer textarea {
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 0.5rem;
+  background: var(--surface-inset);
+  color: var(--foreground);
+  min-height: 5rem;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .speaking {
+    animation: pulse 1s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    50% {
+      opacity: 0.55;
+    }
+  }
+}
+@media (max-width: 900px) {
+  .panels {
+    grid-template-columns: 1fr 1fr;
+  }
+  .header {
+    font-size: 0.8rem;
+  }
+  .callbar {
+    gap: 0.5rem;
+  }
+}

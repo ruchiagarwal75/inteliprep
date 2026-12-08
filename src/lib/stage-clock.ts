@@ -2,6 +2,7 @@ import {
   interviewWrapUpSeconds,
   type InterviewTiming,
 } from "@/lib/interview-timer";
+import { VOICE_LEVEL_CONFIG } from "./voice/pacing";
 export type StageClock = {
   timing: InterviewTiming;
   enteredAt: string;
@@ -26,6 +27,15 @@ export function stageTimeGate(
   const remaining = Date.parse(clock.timing.deadlineAt) - now;
   if (remaining <= interviewWrapUpSeconds(clock.timing.durationMinutes) * 1000)
     return { advance: false, wrap: true };
+  if (clock.timing.durationMinutes === 30) {
+    const limits = VOICE_LEVEL_CONFIG.mid.stages[index];
+    if (!limits || index >= 4) return { advance: false, wrap: false };
+    const elapsed = (now - Date.parse(clock.enteredAt)) / 1000;
+    return {
+      advance: elapsed >= limits.min && (complete || elapsed >= limits.max),
+      wrap: false,
+    };
+  }
   if (index >= 3) return { advance: false, wrap: false };
   if (index === 1) return { advance: complete, wrap: false };
   const elapsed = Math.max(0, now - Date.parse(clock.enteredAt));

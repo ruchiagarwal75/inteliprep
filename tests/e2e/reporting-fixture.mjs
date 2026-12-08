@@ -97,6 +97,7 @@ export async function startReportingFixture(key, cert) {
       "20261115081547_play_mock_beta_access.sql",
       "20261117015144_guest_google_invite_check.sql",
       "20261117022458_play_guest_events.sql",
+      "20261208045037_voice_credit_ledger.sql",
     ])
       await operator.unsafe(
         readFileSync(resolve("supabase/migrations", name), "utf8"),
@@ -105,6 +106,7 @@ export async function startReportingFixture(key, cert) {
       (environment,user_id,account_kind,country_code,is_test) values
       ('test',${fixtureAccounts.guestBlocked.id},'guest','IN',true),
       ('test',${fixtureAccounts.invited.id},'account','US',true)`;
+    await operator`insert into interview_admin.voice_credit_ledger(id,user_id,environment,delta,reason,operation_id,actor_id,note) values(${randomUUID()},${fixtureAccounts.voiceQa.id},'test',10,'admin_grant',${randomUUID()},${fixtureAccounts.invited.id},'Synthetic voice browser QA')`;
     for (const [name, account] of Object.entries(fixtureAccounts))
       if (name !== "openBeta")
         await operator`insert into interview_admin.beta_invites(email,approved) values (${account.email},${name !== "uninvited"})`;
@@ -119,6 +121,7 @@ export async function startReportingFixture(key, cert) {
       if (
         !name.startsWith("boss") &&
         !name.startsWith("welcome") &&
+        !name.startsWith("voice") &&
         name !== "mockTrial"
       )
         await operator`insert into practice_game.mock_access(user_id,plan) values(${account.id},'pro') on conflict do nothing`;

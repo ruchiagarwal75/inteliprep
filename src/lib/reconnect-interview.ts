@@ -12,6 +12,7 @@ export async function reconnectInterview(
   request: typeof fetch = fetch,
 ): Promise<SavedInterview> {
   if (saved.scorecard || saved.closedWithoutScoring) return saved;
+  if (saved.voice) return saved;
   const response = await request("/api/interview/resume", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
