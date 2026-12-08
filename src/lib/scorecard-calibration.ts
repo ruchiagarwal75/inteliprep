@@ -53,7 +53,7 @@ export function withSessionContext(
   card: Scorecard,
   timing?: InterviewTiming,
   answeredStageCount?: number,
-  voiceOrigin = false,
+  mode: import("./interview-mode").InterviewMode = "text",
 ): Scorecard {
   if (!timing) return card;
 
@@ -63,7 +63,7 @@ export function withSessionContext(
     timing.durationMinutes,
     elapsedSeconds,
     answeredStageCount,
-    voiceOrigin ? 900 : undefined,
+    mode === "voice" ? 900 : undefined,
   ).eligible;
   return {
     ...card,
@@ -72,13 +72,14 @@ export function withSessionContext(
       : card.areas,
     signal: limited ? "insufficient_evidence" : card.signal,
     session: {
+      mode,
       startedAt: timing.startedAt,
       elapsedSeconds,
       allowedSeconds,
-      ...(voiceOrigin ? { minimumSeconds: 900 } : {}),
+      ...(mode === "voice" ? { minimumSeconds: 900 } : {}),
       limited,
       note:
-        limited && voiceOrigin
+        limited && mode === "voice"
           ? `Voice scores need at least 15 minutes. ${DESIGN_EXPLANATION_RULE}`
           : limited
             ? `Scores need at least a third of the interview time. ${DESIGN_EXPLANATION_RULE}`

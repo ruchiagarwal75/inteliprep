@@ -87,7 +87,7 @@ export function prepareTranscriptTurn(input: ChatTurnRequest) {
   const messages = [...transcript.messages, input.message];
   // Leave room for a bounded assistant reply and a final confirmed draft.
   if (
-    messages.length > (session.voiceOrigin ? VOICE_TURN_CAP - 1 : 99) ||
+    messages.length > (session.mode === "voice" ? VOICE_TURN_CAP - 1 : 99) ||
     size(messages) > MAX_TRANSCRIPT_BYTES - 10_000
   )
     throw new InterviewSessionError(
@@ -158,7 +158,7 @@ export function verifiedEndMessages(
     );
   const result = [...messages, ...extra];
   if (
-    result.length > (session.voiceOrigin ? VOICE_TURN_CAP : 102) ||
+    result.length > (session.mode === "voice" ? VOICE_TURN_CAP : 102) ||
     size(result) > MAX_TRANSCRIPT_BYTES
   )
     throw new InterviewSessionError(

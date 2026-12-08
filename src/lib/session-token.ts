@@ -11,12 +11,14 @@ import { interviewSelectionSchema } from "@/lib/interview-selection";
 import type { InterviewEndSnapshot } from "@/lib/interview-end";
 import { interviewTimingSchema } from "@/lib/interview-timer";
 import { pendingQuestionSchema } from "@/lib/open-question-queue";
+import { interviewModeSchema } from "./interview-mode";
 
 export const sessionCheckpointSchema = interviewSelectionSchema
   .extend({
     id: z.uuid(),
     ownerUserId: z.uuid().optional(),
     voiceOrigin: z.literal(true).optional(),
+    mode: interviewModeSchema.optional(),
     timing: interviewTimingSchema.optional(),
     phaseEnteredAt: z.iso.datetime().optional(),
     openQuestion: z.string().max(1200).optional(),
@@ -37,8 +39,9 @@ export const sessionCheckpointSchema = interviewSelectionSchema
       })
       .optional(),
   })
-  .transform((checkpoint) => ({
+  .transform(({ voiceOrigin, mode, ...checkpoint }) => ({
     ...checkpoint,
+    mode: mode ?? (voiceOrigin ? ("voice" as const) : ("text" as const)),
     ...normalizeQuestionKeys(checkpoint),
   }));
 export type SessionCheckpoint = z.infer<typeof sessionCheckpointSchema>;
@@ -62,7 +65,9 @@ function key() {
 }
 
 /** Authenticated encryption keeps private progress opaque and rejects edited checkpoints. */
-export function sealSession(checkpoint: SessionCheckpoint): string {
+export function sealSession(
+  checkpoint: z.input<typeof sessionCheckpointSchema>,
+): string {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key(), iv);
   cipher.setAAD(Buffer.from(CONTEXT));

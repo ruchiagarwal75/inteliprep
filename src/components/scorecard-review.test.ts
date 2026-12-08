@@ -7,6 +7,7 @@ import { scorecardFixture } from "@/lib/fixtures/scorecard-test";
 it("keeps one elapsed-time label and makes evidence available behind readable disclosure controls", () => {
   const card = scorecardFixture();
   card.session = {
+    mode: "text" as const,
     startedAt: "2026-01-01T00:00:00Z",
     elapsedSeconds: 1000,
     allowedSeconds: 2700,
@@ -38,6 +39,7 @@ it("keeps provisional scores unnumbered and explains the evidence threshold plai
   const card = scorecardFixture();
   card.areas = card.areas.map((a) => ({ ...a, score: null }));
   card.session = {
+    mode: "text" as const,
     startedAt: "2026-01-01T00:00:00Z",
     elapsedSeconds: 60,
     allowedSeconds: 2700,

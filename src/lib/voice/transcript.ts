@@ -66,6 +66,7 @@ type Item = {
   revision: number;
   merged: boolean;
   parts: Map<number, string>;
+  completedParts: Set<number>;
 };
 export class VoiceTranscript {
   private items = new Map<string, Item>();
@@ -87,6 +88,7 @@ export class VoiceTranscript {
         revision: turn.revision,
         merged: false,
         parts: new Map([[0, turn.content]]),
+        completedParts: new Set([0]),
       });
   }
   private item(id: string, role: "user" | "assistant") {
@@ -118,6 +120,7 @@ export class VoiceTranscript {
         revision: 0,
         merged: false,
         parts: new Map(),
+        completedParts: new Set(),
       };
       this.items.set(id, item);
     }
@@ -185,6 +188,10 @@ export class VoiceTranscript {
   private part(item: Item, index: number, text: string, done: boolean) {
     if (item.sent) return;
     item.parts.set(index, done ? text : (item.parts.get(index) ?? "") + text);
+    if (done) item.completedParts.add(index);
+    item.done = [...item.parts.keys()].every((part) =>
+      item.completedParts.has(part),
+    );
     this.setText(
       item,
       [...item.parts]
@@ -256,7 +263,6 @@ export class VoiceTranscript {
             : (event.delta ?? ""),
           event.type.endsWith(".done"),
         );
-        if (event.type.endsWith(".done")) item.done = true;
         this.finish(item, turns);
       }
     }
@@ -275,7 +281,6 @@ export class VoiceTranscript {
         event.type.endsWith(".completed"),
       );
       if (event.type.endsWith(".completed")) {
-        item.done = true;
         item.played = true;
         this.finish(item, turns);
       }

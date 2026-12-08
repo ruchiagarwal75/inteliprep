@@ -135,6 +135,7 @@ it.skipIf(process.env.INTELIPREP_ADMIN_DB_TEST !== "1")(
           new Date(start + offset * 1000).toISOString();
         const record = (id: string, endedAt?: string): SharedSessionRecord => ({
           checkpoint: {
+            mode: "text",
             id,
             ownerUserId: userId,
             problemId: "single-server-scaling",

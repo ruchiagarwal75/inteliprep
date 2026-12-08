@@ -31,7 +31,7 @@ against `ADMIN_USER_ID`. Play uses `practice_game` tables for course progress,
 points and mock access. A free RAG boss requires Topic 9 and records one Mid,
 45-minute attempt in `boss_attempts` and `mock_access`. Voice bypasses that
 entitlement path and never calls the game start or completion hooks. A signed
-server `voiceOrigin` marker also suppresses game rewards after text fallback.
+server session `mode: "voice"` also suppresses game rewards after text fallback.
 
 The existing Resend sender and account-email outbox already handle access
 approval and onboarding emails. Phase A adds no sender or email alerts.
@@ -179,7 +179,12 @@ A drop after the first three minutes continues in text with the same ID, origina
 ends unscored and cannot open a free full text interview. There is no voice
 reconnect in Phase A. Score eligibility is 15 minutes plus meaningful candidate
 evidence in at least two stages. The voice adapter passes the 30-minute duration
-to the existing grader without changing rubric weights. That grader still uses
+to the existing grader without changing rubric weights. An explicit session mode
+flows through grading and the saved scorecard. Result screens
+use that mode, never `minimumSeconds`, to choose voice labels and next-attempt
+links. Voice-to-text fallback retains voice session mode for its original paid
+attempt. Old checkpoints with the previous voice-origin marker are normalized
+when read; ordinary old scorecards default to text mode. That grader still uses
 the existing text-model project and budget; realtime speech and ASR use the
 separate voice project.
 

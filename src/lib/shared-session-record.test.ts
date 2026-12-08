@@ -12,6 +12,7 @@ import { legacySessionRecordFixture } from "@/lib/fixtures/legacy-session-record
 
 afterEach(() => vi.unstubAllEnvs());
 const checkpoint = {
+  mode: "text" as const,
   ...gradingSelection,
   id: "11111111-1111-4111-8111-111111111111",
   phaseIndex: 1,

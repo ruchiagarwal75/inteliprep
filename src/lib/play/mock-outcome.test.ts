@@ -4,6 +4,7 @@ import { mockOutcome } from "./mock-outcome";
 const card = () => ({
   ...scorecardFixture(),
   session: {
+    mode: "text" as const,
     startedAt: "2026-11-11T00:00:00.000Z",
     elapsedSeconds: 2700,
     allowedSeconds: 2700,

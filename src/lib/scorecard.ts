@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { interviewModeSchema } from "./interview-mode";
 import { interviewSelectionSchema } from "@/lib/interview-selection";
 
 export const scoreEvidenceSchema = z.discriminatedUnion("kind", [
@@ -99,6 +100,7 @@ export const scorecardSchema = z.object({
   session: z
     .object({
       startedAt: z.iso.datetime(),
+      mode: interviewModeSchema.default("text"),
       elapsedSeconds: z.number().int().nonnegative(),
       allowedSeconds: z.number().int().positive(),
       minimumSeconds: z.number().int().positive().optional(),

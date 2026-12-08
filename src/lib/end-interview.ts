@@ -62,7 +62,7 @@ export async function endInterview(
             timing: lease.timing,
             answeredStageCount: lease.answeredStageCount,
             onProgress,
-            voiceOrigin: lease.voiceOrigin,
+            mode: lease.mode,
           },
         ),
         lease.snapshot,
@@ -70,7 +70,7 @@ export async function endInterview(
       ),
       lease.timing,
       lease.answeredStageCount,
-      lease.voiceOrigin,
+      lease.mode,
     );
     signal?.throwIfAborted();
     lease.complete(scorecard);

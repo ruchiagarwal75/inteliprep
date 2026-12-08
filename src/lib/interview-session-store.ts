@@ -16,10 +16,11 @@ import {
   type InterviewTiming,
 } from "@/lib/interview-timer";
 
+import type { InterviewMode } from "./interview-mode";
 export type Session = InterviewSelection & {
   id: string;
   ownerUserId?: string;
-  voiceOrigin?: true;
+  mode: InterviewMode;
   phaseIndex: number;
   coveredCriteria: number[];
   updatedAt: number;
@@ -61,7 +62,10 @@ export class InterviewSessionError extends Error {
   }
 }
 
-export function insertSession(session: Session) {
+export function insertSession(
+  input: Omit<Session, "mode"> & { mode?: InterviewMode },
+) {
+  const session: Session = Object.assign(input, { mode: input.mode ?? "text" });
   const sessions = interviewSessionState();
   for (const [id, saved] of sessions)
     if (!saved.busy && Date.now() - saved.updatedAt > SESSION_TTL)

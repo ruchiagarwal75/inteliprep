@@ -50,7 +50,7 @@ it("requires a signed voice checkpoint for larger end and chat counts while pres
     ...selection,
     sessionId: id,
     messages,
-    resumeToken: sealSession({ ...checkpoint, voiceOrigin: true }),
+    resumeToken: sealSession({ ...checkpoint, mode: "voice" }),
   };
   expect(parseInterviewEnd(end).success).toBe(true);
   expect(

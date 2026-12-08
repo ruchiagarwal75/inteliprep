@@ -13,7 +13,7 @@ function voiceCheckpoint(body: unknown) {
   const input = z.object({ resumeToken: z.string().max(8000) }).safeParse(body);
   if (!input.success) return false;
   try {
-    return unsealSession(input.data.resumeToken).voiceOrigin === true;
+    return unsealSession(input.data.resumeToken).mode === "voice";
   } catch {
     return false;
   }

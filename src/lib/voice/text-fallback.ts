@@ -56,7 +56,7 @@ export async function voiceTextFallback(userId: string, id: string) {
       insertSession({
         id,
         ownerUserId: userId,
-        voiceOrigin: true,
+        mode: "voice",
         problemId: problem.id,
         level: "mid",
         phaseIndex: row.phase_index,

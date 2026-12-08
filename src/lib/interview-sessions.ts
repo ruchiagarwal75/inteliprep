@@ -51,7 +51,7 @@ export function interviewSessionCheckpoint(
       resumeToken: sealSession({
         id,
         ownerUserId: session.ownerUserId,
-        ...(session.voiceOrigin ? { voiceOrigin: session.voiceOrigin } : {}),
+        mode: session.mode,
         ...selection,
         phaseIndex: session.phaseIndex,
         coveredCriteria: session.coveredCriteria,
@@ -184,7 +184,7 @@ export function acquireInterviewSession(
       return sealSession({
         id,
         ownerUserId: session.ownerUserId,
-        ...(session.voiceOrigin ? { voiceOrigin: session.voiceOrigin } : {}),
+        mode: session.mode,
         ...selection,
         phaseIndex: session.phaseIndex,
         coveredCriteria: session.coveredCriteria,
@@ -230,7 +230,7 @@ export function acquireInterviewEnd(
   return {
     endedAt: ending.endedAt,
     answeredStageCount: session.answeredStages?.length ?? 0,
-    voiceOrigin: session.voiceOrigin === true,
+    mode: session.mode,
     timing: lease.timing,
     snapshot: ending.snapshot ? structuredClone(ending.snapshot) : undefined,
     scorecard: ending.scorecard ? structuredClone(ending.scorecard) : undefined,

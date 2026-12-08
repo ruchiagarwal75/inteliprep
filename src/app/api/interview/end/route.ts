@@ -67,7 +67,7 @@ async function end(request: Request): Promise<Response> {
       );
       await shared.persist();
       await trackCurrentInterview(parsed.data.sessionId);
-      if (!getCachedSession(parsed.data.sessionId)?.voiceOrigin)
+      if (getCachedSession(parsed.data.sessionId)?.mode !== "voice")
         await observeMockCompletion(parsed.data.sessionId, scorecard);
       return Response.json(
         {

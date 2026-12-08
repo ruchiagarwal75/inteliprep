@@ -64,7 +64,7 @@ export async function gradeInterview(
     timing?: InterviewTiming;
     answeredStageCount?: number;
     onProgress?: GradingProgressListener;
-    voiceOrigin?: boolean;
+    mode?: import("./interview-mode").InterviewMode;
   },
 ) {
   signal?.throwIfAborted();
@@ -73,7 +73,7 @@ export async function gradeInterview(
       session.timing.durationMinutes,
       scoringElapsedSeconds(session.timing, endedAt),
       session.answeredStageCount,
-      session.voiceOrigin ? 900 : undefined,
+      session.mode === "voice" ? 900 : undefined,
     );
     if (!gate.eligible)
       return shortInterviewScorecard(
@@ -118,8 +118,9 @@ export async function gradeInterview(
         : {}),
     },
     candidate_level: level,
-    ...(session?.voiceOrigin
+    ...(session?.mode === "voice"
       ? {
+          interview_mode: "voice",
           interview_duration_minutes: session.timing?.durationMinutes ?? 30,
           evidence_source:
             "Client-reported voice transcript, with verified text turns if the call continued in text.",

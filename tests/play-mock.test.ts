@@ -27,6 +27,7 @@ it("awards once from a trusted RAG result, not from client input or refreshes", 
     problemId: "enterprise-rag-assistant",
     level: "senior" as const,
     session: {
+      mode: "text" as const,
       startedAt: "2026-11-11T00:00:00.000Z",
       elapsedSeconds: 2700,
       allowedSeconds: 2700,

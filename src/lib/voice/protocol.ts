@@ -10,6 +10,7 @@ export const voiceStartInput = z.strictObject({
   durationMinutes: z.literal(30).default(30),
 });
 export const voicePublicSchema = z.object({
+  mode: z.literal("voice").default("voice"),
   mockId: z.uuid(),
   state: z.enum(["setting_up", "active", "text", "ending", "ended"]),
   startedAt: z.iso.datetime(),

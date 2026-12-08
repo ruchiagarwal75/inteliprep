@@ -79,7 +79,7 @@ export async function gradeVoiceInterview(
     if (row.scorecard)
       return {
         kind: "cached" as const,
-        card: scorecardSchema.parse(row.scorecard),
+        card: voiceScorecard(row.scorecard),
       };
     const [busy] =
       await sql`select 1 from interview_admin.voice_sessions where mock_id=${id} and grading_claimed_at>now()-interval '4 minutes'`;
@@ -132,7 +132,7 @@ export async function gradeVoiceInterview(
           {
             timing: frozen.timing,
             answeredStageCount: frozen.snapshot.stageCount,
-            voiceOrigin: true,
+            mode: "voice",
           },
         ),
         frozen.snapshot,
@@ -140,7 +140,7 @@ export async function gradeVoiceInterview(
       ),
       frozen.timing,
       frozen.snapshot.stageCount,
-      true,
+      "voice",
     );
     await withPlayer(userId, async (sql) => {
       const rows =
@@ -160,4 +160,13 @@ export async function gradeVoiceInterview(
     );
     throw cause;
   }
+}
+function voiceScorecard(value: unknown) {
+  const card = scorecardSchema.parse(value);
+  return {
+    ...card,
+    session: card.session
+      ? { ...card.session, mode: "voice" as const }
+      : undefined,
+  };
 }

@@ -104,6 +104,7 @@ describe("browser session snapshots", () => {
     saved.hasEnded = true;
     saved.scorecard = scorecard;
     scorecard.session = {
+      mode: "text" as const,
       startedAt: saved.createdAt,
       elapsedSeconds: 240,
       allowedSeconds: 2700,

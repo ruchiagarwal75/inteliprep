@@ -42,7 +42,7 @@ describe("separate end-of-interview grading", () => {
             Date.parse(endedAtFixture) - seconds * 1000,
           ),
           answeredStageCount: stages,
-          voiceOrigin: true,
+          mode: "voice",
         },
       );
     expect((await at(899, 2)).notScoredReason).toBe("too_short");
@@ -51,6 +51,7 @@ describe("separate end-of-interview grading", () => {
     await at(900, 2);
     const data = JSON.parse(mocks.create.mock.calls[0][0].input[0].content);
     expect(data.interview_duration_minutes).toBe(30);
+    expect(data.interview_mode).toBe("voice");
     expect(data.evidence_source).toContain("Client-reported");
     expect(data.private_rubric[0].strong).toBe(problem.rubric[0].strong);
   });

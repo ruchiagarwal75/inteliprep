@@ -243,6 +243,31 @@ it("warns at 180 accepted turns and reports the 200-turn limit without accepting
   expect(() => transcript.typed("Extra")).toThrow(VoiceTranscriptLimit);
   expect(transcript.live()).toHaveLength(200);
 });
+it("waits for every known content part when final transcription arrives after playback stops", () => {
+  const transcript = new VoiceTranscript();
+  transcript.accept({
+    type: "response.output_audio_transcript.done",
+    item_id: "parts",
+    content_index: 0,
+    transcript: "First sentence.",
+  });
+  transcript.accept({
+    type: "response.output_audio_transcript.delta",
+    item_id: "parts",
+    content_index: 1,
+    delta: "Second",
+  });
+  expect(
+    transcript.accept({ type: "output_audio_buffer.stopped" }).turns,
+  ).toEqual([]);
+  const result = transcript.accept({
+    type: "response.output_audio_transcript.done",
+    item_id: "parts",
+    content_index: 1,
+    transcript: "Second sentence.",
+  });
+  expect(result.turns[0].content).toBe("First sentence.\n\nSecond sentence.");
+});
 it("keeps a Unicode answer that cannot fit in 96,000 bytes in local recovery and signals graceful end", () => {
   const transcript = new VoiceTranscript();
   transcript.typed("😀".repeat(4000));

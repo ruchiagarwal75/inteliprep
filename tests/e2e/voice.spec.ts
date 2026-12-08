@@ -205,6 +205,7 @@ async function mockCall(page: import("@playwright/test").Page) {
               elapsedSeconds: 5,
               allowedSeconds: 1800,
               minimumSeconds: 900,
+              mode: "voice",
               limited: true,
               note: "Voice scores need at least 15 minutes.",
             },
@@ -427,6 +428,12 @@ test("mocked call supports typing, mute, interruption, board saving and the exis
     page.getByRole("heading", { name: "Too short to score" }),
   ).toBeVisible();
   await expect(page.getByText(/at least 15 minutes/)).toBeVisible();
+  await expect(
+    page.getByText("Voice interview", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Choose another mock" }),
+  ).toHaveAttribute("href", "/mock");
   expect(
     turns.some(
       (turn) =>

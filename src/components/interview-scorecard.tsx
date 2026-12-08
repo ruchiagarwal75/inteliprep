@@ -19,9 +19,9 @@ export function InterviewScorecard({
   scene?: Scene;
   children?: ReactNode;
 }) {
-  const voice = scorecard.session?.minimumSeconds !== undefined;
+  const voice = scorecard.session?.mode === "voice";
   if (scorecard.notScoredReason)
-    return <ShortInterviewResult scorecard={scorecard} returnToMocks={voice} />;
+    return <ShortInterviewResult scorecard={scorecard} />;
   const consistency = scorecard.diagramConsistency?.map((f) => f.text) ?? [
     ...new Set(
       scorecard.areas.flatMap((a) =>
@@ -55,6 +55,7 @@ export function InterviewScorecard({
     <div className="scorecard-content">
       <section className="scorecard-summary" aria-labelledby="feedback-summary">
         <h2 id="feedback-summary">Interview scorecard</h2>
+        {voice && <p>Voice interview</p>}
         <p className="scorecard-signal">
           Interview signal: {SIGNAL_LABELS[scorecard.signal]}
         </p>

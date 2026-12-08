@@ -15,6 +15,7 @@ import { globalTopicCounts } from "./topic-memory";
 import { getProblem } from "./problems";
 const id = "11111111-1111-4111-8111-111111111111";
 const checkpoint = {
+  mode: "text" as const,
   id,
   ownerUserId: id,
   problemId: "enterprise-rag-assistant",

@@ -55,6 +55,7 @@ async function finishedRecord(
     endedAt,
     signal,
     session: {
+      mode: "text" as const,
       startedAt: timing.startedAt,
       elapsedSeconds: 2700,
       allowedSeconds: 2700,

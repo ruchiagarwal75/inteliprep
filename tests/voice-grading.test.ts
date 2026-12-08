@@ -72,6 +72,7 @@ it("freezes transcript and final board, passes voice duration and stage evidence
     diagramImage: PNG_FIXTURE,
   });
   expect(first.session).toMatchObject({
+    mode: "voice",
     allowedSeconds: 1800,
     minimumSeconds: 900,
     limited: false,
@@ -81,7 +82,7 @@ it("freezes transcript and final board, passes voice duration and stage evidence
   expect(args[2].messages).toHaveLength(2);
   expect(args[2].diagramImage).toBe(PNG_FIXTURE);
   expect(args[5]).toMatchObject({
-    voiceOrigin: true,
+    mode: "voice",
     answeredStageCount: 2,
     timing: { durationMinutes: 30 },
   });

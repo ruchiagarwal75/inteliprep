@@ -5,14 +5,9 @@ import {
   scoringMinimumInWords,
   DESIGN_EXPLANATION_RULE,
 } from "@/lib/scoring-copy";
-export function ShortInterviewResult({
-  scorecard,
-  returnToMocks = false,
-}: {
-  scorecard: Scorecard;
-  returnToMocks?: boolean;
-}) {
+export function ShortInterviewResult({ scorecard }: { scorecard: Scorecard }) {
   const session = scorecard.session;
+  const voice = session?.mode === "voice";
   return (
     <section className="scorecard-content" aria-label="Interview not scored">
       <h2>
@@ -20,6 +15,7 @@ export function ShortInterviewResult({
           ? "Too short to score"
           : "Not enough evidence to score"}
       </h2>
+      {voice && <p>Voice interview</p>}
       {session && (
         <p>
           You practiced for {elapsedInWords(session.elapsedSeconds)}. Interviews
@@ -39,12 +35,12 @@ export function ShortInterviewResult({
       <Link
         className="practice-primary"
         href={
-          returnToMocks
+          voice
             ? "/mock"
             : `/interview/new?problem=${encodeURIComponent(scorecard.problemId)}`
         }
       >
-        {returnToMocks ? "Choose another mock" : "Start a new interview"}
+        {voice ? "Choose another mock" : "Start a new interview"}
       </Link>
     </section>
   );
