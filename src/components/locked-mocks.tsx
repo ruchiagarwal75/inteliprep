@@ -10,6 +10,7 @@ import locks from "./locked-mocks.module.css";
 import { MockTrialsProvider } from "./mock-trials-provider";
 import { MockTrialRequest } from "./mock-trial-request";
 import type { MockTrial } from "@/lib/mock-trial-public";
+import { VoiceEntrySlot } from "./voice/entry-slot";
 
 export function MockCatalog({
   problems,
@@ -33,6 +34,7 @@ export function MockCatalog({
       </Link>
       {rag && (
         <section data-available-problem={rag.problemId}>
+          <VoiceEntrySlot />
           {boss.plan === "free" ? (
             <BossNode boss={boss} standalone />
           ) : (

@@ -1,6 +1,9 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { pageContentSecurityPolicy } from "@/lib/security-headers";
+import {
+  pageContentSecurityPolicy,
+  securityHeaders,
+} from "@/lib/security-headers";
 import {
   authCookieOptions,
   supabaseConfiguration,
@@ -8,7 +11,10 @@ import {
 
 export async function proxy(request: NextRequest) {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
-  const policy = pageContentSecurityPolicy(nonce);
+  const voice =
+    process.env.VOICE_MOCK_ENABLED === "true" &&
+    request.nextUrl.pathname === "/interview/voice";
+  const policy = pageContentSecurityPolicy(nonce, voice);
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set("Content-Security-Policy", policy);
   let response = NextResponse.next({ request: { headers: requestHeaders } });
@@ -55,6 +61,10 @@ export async function proxy(request: NextRequest) {
   }
   response.headers.set("Cache-Control", "private, no-store");
   response.headers.set("Content-Security-Policy", policy);
+  if (voice)
+    for (const header of securityHeaders(true))
+      if (header.key === "Permissions-Policy")
+        response.headers.set(header.key, header.value);
   return response;
 }
 
