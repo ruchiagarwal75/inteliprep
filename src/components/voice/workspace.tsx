@@ -9,6 +9,7 @@ import { useInterviewTimer } from "@/components/use-interview-timer";
 import { voicePhaseTitle } from "@/lib/voice/pacing";
 import { VoiceTranscript } from "@/lib/voice/transcript";
 import type { VoiceCall } from "@/lib/voice/call";
+import { VOICE_PRIVACY_COPY } from "@/lib/voice/copy";
 import {
   voicePublicSchema,
   type VoiceEndReason,
@@ -480,8 +481,12 @@ export function VoiceWorkspace({
         <Link href="/mock">Mock interviews</Link>
         <h1>RAG voice interview · Mid</h1>
         <span>{phase.title}</span>
-        <strong aria-label="Interview time remaining">
-          {formatInterviewTime(timer.remainingSeconds)}
+        <strong
+          aria-label={ended ? "Interview ended" : "Interview time remaining"}
+        >
+          {ended
+            ? "Interview ended"
+            : formatInterviewTime(timer.remainingSeconds)}
         </strong>
         <span role="status">{status}</span>
       </header>
@@ -566,10 +571,7 @@ export function VoiceWorkspace({
                 Continue in text
               </button>
             )}
-            <p>
-              Your voice goes to OpenAI to run the interview. Shardling does not
-              record or store audio.
-            </p>
+            <p>{VOICE_PRIVACY_COPY}</p>
             {muted && <p>Muted. The call closes after two quiet minutes.</p>}
             {busy && (
               <p role="status">
@@ -584,7 +586,7 @@ export function VoiceWorkspace({
                 board.current = scene;
               }}
               onChange={changeBoard}
-              readOnly={ended || timer.expired}
+              readOnly={ended || busy || timer.expired}
             />
             <section className="paper-card flex min-h-0 flex-col">
               <ChatTranscript

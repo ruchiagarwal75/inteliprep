@@ -1,10 +1,16 @@
 import { pageMetadata } from "@/lib/site-metadata";
 import { BRAND } from "@/lib/brand";
 import { LegalPage } from "@/components/legal-page";
+import { voiceEnabled } from "@/lib/voice/config";
+import { VOICE_PRIVACY_COPY } from "@/lib/voice/copy";
 export const metadata = pageMetadata("Privacy policy", "/privacy");
 export default function PrivacyPage() {
+  const voice = voiceEnabled();
   return (
-    <LegalPage title="Privacy policy">
+    <LegalPage
+      title="Privacy policy"
+      updated={voice ? "December 7, 2026" : undefined}
+    >
       <p>
         {BRAND.name} provides AI system design interview practice. This policy
         describes the data used to run the beta.
@@ -67,6 +73,49 @@ export default function PrivacyPage() {
         </a>
         .
       </p>
+      {voice && (
+        <>
+          <h2>Voice interviews</h2>
+          <p>{VOICE_PRIVACY_COPY}</p>
+          <p>
+            Your browser sends microphone audio directly to OpenAI over an
+            encrypted WebRTC connection, and plays the AI interviewer&apos;s
+            generated voice. OpenAI also transcribes your speech. Typed answers
+            join the same conversation. Our server sets up and ends the call. It
+            does not receive or record the audio stream. The free device check
+            uses your microphone locally and contacts a public Google STUN
+            server to check network connectivity. It sends no interview audio to
+            OpenAI.
+          </p>
+          <p>
+            Your browser saves your transcript, native drawing, drafts and
+            feedback in its account-specific interview history. Our private
+            database also keeps the voice transcript, final board evidence and
+            feedback so we can finish the interview and retry grading. It keeps
+            credit grants and debits, refunds, call identifiers, server
+            timestamps and usage estimates with your account. Transcript turns,
+            activity and usage supplied by the browser are marked as
+            client-reported. Uncertain interrupted interviewer text is excluded
+            from grading. These server records remain until the operator removes
+            them and do not use the temporary text-session expiry. Deleting
+            browser history does not delete these server records. Contact the
+            beta operator to request deletion.
+          </p>
+          <p>
+            We send the saved transcript and final whiteboard evidence to OpenAI
+            for feedback. OpenAI&apos;s default API abuse-monitoring logs may
+            retain content for up to 30 days, and longer when required by law or
+            to protect its services or others. Retention also depends on the
+            project&apos;s approved data controls. API content is not used to
+            train OpenAI models by default. We do not promise zero retention by
+            OpenAI. See{" "}
+            <a href="https://developers.openai.com/api/docs/guides/your-data">
+              OpenAI&apos;s API data controls
+            </a>
+            .
+          </p>
+        </>
+      )}
       <h2>Operational reporting and first visits</h2>
       <p>
         We record sign-in sessions, verified interview milestones and whether

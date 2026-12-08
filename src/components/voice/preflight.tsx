@@ -1,5 +1,7 @@
 "use client";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import Link from "next/link";
+import { VOICE_PRIVACY_COPY } from "@/lib/voice/copy";
 import {
   checkVoiceDevices,
   micLevel,
@@ -92,6 +94,15 @@ export function VoicePreflight({
         interview.
       </p>
       <p>Use headphones. Laptop speakers can echo into your microphone.</p>
+      <p>
+        One credit is used during connection setup. If setup fails, it is
+        returned. Voice practice keeps your course progress and free boss
+        attempt as they are.
+      </p>
+      <p>
+        {VOICE_PRIVACY_COPY}{" "}
+        <Link href="/privacy">Read the privacy policy</Link>.
+      </p>
       {supported === false ? (
         <p>{VOICE_BROWSER_MESSAGE}</p>
       ) : (

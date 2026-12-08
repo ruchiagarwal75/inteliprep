@@ -1,0 +1,114 @@
+# Enable and test voice mocks
+
+Use this checklist after reviewing `voice-a`. Nothing in this implementation
+changes dashboard settings or applies a remote migration. Keep the flag off
+until the database and scheduled cleanup are ready. See the
+[Phase A reference](voice-mock.md) for storage, timing and limitations.
+
+## Prepare the database and provider
+
+1. In the intended Supabase project, apply
+   [`20261208045037_voice_credit_ledger.sql`](../supabase/migrations/20261208045037_voice_credit_ledger.sql)
+   once with the operator connection or SQL Editor. The existing Auth, private
+   admin and Play schemas must already be installed. This migration creates
+   three private tables and their permissions. It does not change course progress
+   or backfill credits. The existing `npm run db:admin` script does not apply it.
+2. In OpenAI, create a separate voice project with its own budget and a server
+   API key. Confirm access to `gpt-realtime-2.1`, transcription and the Realtime
+   call setup and hangup endpoints. Review that project's data controls. The
+   existing scorecard continues to use the existing text-model configuration.
+3. Configure the following server variables in the intended environment yourself.
+   Keep `OPENAI_VOICE_API_KEY` unset locally. No `NEXT_PUBLIC_` voice key is used.
+
+| Variable | Safe default | Value needed to enable |
+| --- | --- | --- |
+| `VOICE_MOCK_ENABLED` | `false` | `true` after setup and review |
+| `VOICE_REALTIME_MODEL` | `gpt-realtime-2.1` | The approved supported realtime model |
+| `VOICE_REALTIME_VOICE` | `marin` | One fixed supported interviewer voice |
+| `OPENAI_VOICE_API_KEY` | Unset | The separate voice project's server secret |
+| `CRON_SECRET` | Unset | Existing shared cleanup secret, at least 32 characters |
+
+The first four variables are new. `CRON_SECRET` already protects visitor-IP
+cleanup and is reused for voice cleanup. Keep an existing valid value; no
+rotation is required. An unset key or invalid cleanup secret blocks setup before
+a credit is charged. Existing Supabase runtime, Auth, admin, Redis, resume-secret
+and grader settings still apply. There are no new email variables.
+
+## Prepare cleanup and access
+
+1. Confirm that the hosting plan supports `* * * * *` for
+   `/api/cron/voice-sessions`. The checked-in Vercel job uses that schedule.
+   Vercel requires Pro or Enterprise for minute cron. A Hobby deployment rejects
+   that expression even when the voice flag is off. See
+   [cron usage and pricing](https://vercel.com/docs/cron-jobs/usage-and-pricing).
+   If another scheduler is used, replace the Vercel minute entry before release
+   and send `Authorization: Bearer <CRON_SECRET>` to the same route every minute.
+2. Confirm successful authenticated executions and monitor failed hangups.
+   Preview does not receive Vercel production cron invocations. For manual
+   Preview testing, schedule the protected Preview URL separately and configure
+   its deployment-protection access. Never enable voice on an environment with
+   no working cleanup job.
+3. Release reviewed code through the process in [deployment.md](deployment.md).
+   Production comes only from Git `main`. No merge, push or deployment has been
+   performed by this implementation.
+4. Sign in as the existing admin, open `/admin/users/<user-id>`, and grant a test
+   credit with a note. The same panel shows balance, history and repeated early
+   refund flags. Credits belong to the selected deployment environment.
+
+To disable voice, turn the flag off. Keep the voice key and cleanup job available
+until every active provider call has ended so scheduled hangups can still run.
+
+## Run the manual call checklist
+
+Run these checks yourself in desktop Chrome, Edge and Safari over HTTPS. These
+steps make live OpenAI calls only when you deliberately start a real call.
+
+1. With the flag off, confirm ordinary Mock, text interview, chat and privacy
+   pages retain their current behavior. Voice entry is absent and voice APIs
+   reject requests. With the flag on, check that a signed-in user with a credit
+   sees **Start 30 min voice interview (1 credit)** without completing Topic 9.
+2. Deny microphone access. Then test a network that blocks STUN. Each failure
+   must explain what to fix, keep Start disabled and leave the balance unchanged.
+   With a working setup, check the meter and test sound before starting.
+3. Start one call. Confirm one debit, a running 30-minute timer and no OpenAI key
+   in the setup response. In two tabs with one credit, only one start can succeed.
+4. Use headphones and speak naturally through pauses. Talk over the interviewer.
+   Playback must stop, and unheard interrupted words must not enter graded
+   evidence. Type an answer and confirm it joins the same conversation.
+5. Mute during speech. Confirm microphone transmission and interviewer speech
+   stop. Type while muted, then unmute. The queued answer must receive one
+   response. Draw with Excalidraw and use Space to pan.
+6. End while the last answer is being transcribed. Confirm finished turns and
+   the final drawing survive the scorecard and a page reload. End before
+   15 minutes to see an unscored result. After 15 minutes and meaningful answers
+   in two stages, confirm the ordinary weighted scorecard is eligible.
+7. Interrupt the connection inside three minutes. Confirm one refund and an
+   unscored end. After three minutes, confirm a drop continues in text with the
+   same transcript, drawing, draft and original 30-minute deadline. Confirm no
+   extra credit is charged and no game progress or free boss attempt changes.
+8. Check two minutes without audio, the 30-minute work cutoff and server hangup
+   by the 35-minute cap under a healthy minute schedule. Confirm that closing the
+   tab before connection still leads to a refund on cleanup. Inspect retry status
+   if the provider hangup fails. More than two early refunds in 30 days must show
+   the admin flag.
+9. Check the privacy disclosure before and during the call. On mobile, iPad,
+   Firefox and other unsupported browsers, confirm **Voice needs desktop Chrome,
+   Edge or Safari.** No voice start is offered.
+
+In Safari, check that the same speaker used for the test sound plays the first
+interviewer response after connection. In each browser, also test the operating
+system's microphone permission, output-device selection and tab backgrounding.
+
+## Repeat automated verification without provider calls
+
+Keep the voice key unset and run:
+
+```sh
+OPENAI_KEY= OPENAI_VOICE_API_KEY= OPENAI_API_KEY= OPENAI_TEST_KEY= npm run check
+OPENAI_KEY= OPENAI_VOICE_API_KEY= OPENAI_API_KEY= OPENAI_TEST_KEY= npm run build
+SHARDLING_VOICE_E2E=1 OPENAI_KEY= OPENAI_VOICE_API_KEY= OPENAI_API_KEY= OPENAI_TEST_KEY= npx playwright test tests/e2e/voice.spec.ts
+```
+
+Database tests use isolated local Postgres. Browser tests use fake microphone,
+WebRTC and provider responses. They never mint a real key, start a real call or
+send a real email. Real browser/provider compatibility remains a manual check.

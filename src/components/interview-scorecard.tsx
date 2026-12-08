@@ -19,8 +19,9 @@ export function InterviewScorecard({
   scene?: Scene;
   children?: ReactNode;
 }) {
+  const voice = scorecard.session?.minimumSeconds !== undefined;
   if (scorecard.notScoredReason)
-    return <ShortInterviewResult scorecard={scorecard} />;
+    return <ShortInterviewResult scorecard={scorecard} returnToMocks={voice} />;
   const consistency = scorecard.diagramConsistency?.map((f) => f.text) ?? [
     ...new Set(
       scorecard.areas.flatMap((a) =>
@@ -145,9 +146,15 @@ export function InterviewScorecard({
       <section aria-label="Next practice" className="scorecard-next">
         <Link
           className="practice-secondary"
-          href={`/interview/new?problem=${encodeURIComponent(scorecard.nextPractice.problemId)}`}
+          href={
+            voice
+              ? "/mock"
+              : `/interview/new?problem=${encodeURIComponent(scorecard.nextPractice.problemId)}`
+          }
         >
-          Next practice: {scorecard.nextPractice.title}
+          {voice
+            ? "Choose another mock"
+            : `Next practice: ${scorecard.nextPractice.title}`}
         </Link>
         <p>{scorecard.nextPractice.focus}</p>
       </section>

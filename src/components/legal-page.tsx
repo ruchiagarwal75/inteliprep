@@ -6,9 +6,11 @@ import styles from "./legal-page.module.css";
 export function LegalPage({
   title,
   children,
+  updated = "November 7, 2026",
 }: {
   title: string;
   children: ReactNode;
+  updated?: string;
 }) {
   return (
     <main className="practice-page">
@@ -19,7 +21,7 @@ export function LegalPage({
         </header>
         <article className={`practice-surface ${styles.content}`}>
           <h1>{title}</h1>
-          <p>Updated November 7, 2026</p>
+          <p>Updated {updated}</p>
           {children}
         </article>
         <LegalLinks />

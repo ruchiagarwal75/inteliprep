@@ -5,7 +5,13 @@ import {
   scoringMinimumInWords,
   DESIGN_EXPLANATION_RULE,
 } from "@/lib/scoring-copy";
-export function ShortInterviewResult({ scorecard }: { scorecard: Scorecard }) {
+export function ShortInterviewResult({
+  scorecard,
+  returnToMocks = false,
+}: {
+  scorecard: Scorecard;
+  returnToMocks?: boolean;
+}) {
   const session = scorecard.session;
   return (
     <section className="scorecard-content" aria-label="Interview not scored">
@@ -32,9 +38,13 @@ export function ShortInterviewResult({ scorecard }: { scorecard: Scorecard }) {
       <p>Your transcript and drawing are saved.</p>
       <Link
         className="practice-primary"
-        href={`/interview/new?problem=${encodeURIComponent(scorecard.problemId)}`}
+        href={
+          returnToMocks
+            ? "/mock"
+            : `/interview/new?problem=${encodeURIComponent(scorecard.problemId)}`
+        }
       >
-        Start a new interview
+        {returnToMocks ? "Choose another mock" : "Start a new interview"}
       </Link>
     </section>
   );
