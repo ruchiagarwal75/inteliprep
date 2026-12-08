@@ -2464,5 +2464,11 @@
     "line": 77,
     "text": "await db.operator`select has_table_privilege('authenticated','interview_admin.voice_credit_ledger','INSERT') as insert,has_table_privilege('authenticated','interview_admin.voice_credit_ledger','SELECT') as select,has_table_privilege('mockmeai_reporting','interview_admin.voice_credit_ledger','UPDATE') as update,has_table_privilege('mockmeai_reporting','interview_admin.voice_credit_ledger','DELETE') as delete`;",
     "reason": "Synthetic database permissions test for the existing restricted runtime role."
+  },
+  {
+    "path": "src/lib/voice/cleanup.ts",
+    "line": 10,
+    "text": "await sql`select set_config('mockmeai.admin_read','true',true)`;",
+    "reason": "Existing private reporting RLS setting required for bounded voice cleanup."
   }
 ]

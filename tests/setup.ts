@@ -1,4 +1,19 @@
 import { beforeEach, vi } from "vitest";
+// Ordinary checks must never contact a live OpenAI endpoint, even with a fixture key.
+const testFetch = globalThis.fetch;
+globalThis.fetch = (input, init) => {
+  const url =
+    typeof input === "string"
+      ? input
+      : input instanceof URL
+        ? input.href
+        : input.url;
+  if (new URL(url, "http://localhost").hostname === "api.openai.com")
+    throw Error(
+      "Live OpenAI requests are blocked in tests. Stub the provider transport.",
+    );
+  return testFetch(input, init);
+};
 import {
   requireCandidateIdentity,
   candidateSession,

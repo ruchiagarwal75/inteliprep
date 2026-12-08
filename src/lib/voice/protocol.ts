@@ -1,0 +1,54 @@
+import { z } from "zod";
+import { chatMessageSchema } from "@/lib/chat";
+export const VOICE_PROBLEM = "enterprise-rag-assistant";
+export const voiceStartInput = z.strictObject({
+  mockId: z.uuid(),
+  sdp: z.string().startsWith("v=0").max(65536),
+  problemId: z.literal(VOICE_PROBLEM).default(VOICE_PROBLEM),
+  level: z.literal("mid").default("mid"),
+  durationMinutes: z.literal(30).default(30),
+});
+export const voicePublicSchema = z.object({
+  mockId: z.uuid(),
+  state: z.enum(["setting_up", "active", "text", "ending", "ended"]),
+  startedAt: z.iso.datetime(),
+  deadlineAt: z.iso.datetime(),
+  phaseIndex: z.number().int().min(0).max(4),
+  voiceSeconds: z.number().int().nonnegative(),
+  refundStatus: z.enum(["none", "early", "midcall"]),
+});
+export type VoicePublic = z.infer<typeof voicePublicSchema>;
+export const voiceStartResult = voicePublicSchema.extend({
+  answer: z.string().startsWith("v=0").max(65536),
+});
+export const voiceTurnSchema = chatMessageSchema
+  .safeExtend({
+    itemId: z.string().min(1).max(180),
+    position: z.number().int().min(0).max(100),
+    interrupted: z.boolean().default(false),
+    typed: z.boolean().default(false),
+  })
+  .refine((turn) => !turn.interrupted || turn.role === "assistant", {
+    message: "Only interviewer replies can be interrupted",
+  });
+export type VoiceTurn = z.infer<typeof voiceTurnSchema>;
+const tokens = z.number().int().min(0).max(100_000_000);
+export const voiceUsageSchema = z
+  .strictObject({
+    responseId: z.string().min(1).max(180),
+    audioIn: tokens,
+    cachedAudioIn: tokens,
+    audioOut: tokens,
+    textIn: tokens,
+    cachedTextIn: tokens.default(0),
+    textOut: tokens,
+  })
+  .refine(
+    (value) =>
+      value.cachedAudioIn <= value.audioIn &&
+      value.cachedTextIn <= value.textIn,
+  );
+export const voiceEndInput = z.strictObject({
+  reason: z.enum(["user_end", "idle", "deadline", "client_error", "dropped"]),
+});
+export type VoiceEndReason = z.infer<typeof voiceEndInput>["reason"];

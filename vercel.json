@@ -5,6 +5,7 @@
   "installCommand": "npm ci",
   "git": { "deploymentEnabled": { "main": true, "beta": true } },
   "crons": [
+    { "path": "/api/cron/voice-sessions", "schedule": "* * * * *" },
     { "path": "/api/cron/visitor-ip-retention", "schedule": "17 9 * * *" }
   ]
 }

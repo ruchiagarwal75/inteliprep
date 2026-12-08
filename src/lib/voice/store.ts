@@ -1,0 +1,267 @@
+import "server-only";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { withPlayer, type PlayTransaction } from "@/lib/play/database";
+import { reportingEnvironment } from "@/lib/admin-config";
+import { ApiRequestError } from "@/lib/api-request";
+import { takeVoiceCredit, refundVoiceCredit } from "./credits";
+import {
+  createVoiceCall,
+  hangupVoiceCall,
+  voiceProviderSettings,
+} from "./provider";
+import {
+  voicePublicSchema,
+  voiceTurnSchema,
+  voiceUsageSchema,
+  type VoiceEndReason,
+} from "./protocol";
+import { chatMessageSchema } from "@/lib/chat";
+import { MAX_TRANSCRIPT_BYTES } from "@/lib/interview-transcript";
+const rowSchema = z.object({
+  mock_id: z.uuid(),
+  user_id: z.uuid(),
+  state: voicePublicSchema.shape.state,
+  setup_at: z.coerce.date(),
+  connected_at: z.coerce.date().nullable(),
+  voice_ended_at: z.coerce.date().nullable(),
+  ended_at: z.coerce.date().nullable(),
+  phase_index: z.number(),
+  phase_entered_at: z.coerce.date(),
+  call_id: z.string().nullable(),
+  refund_status: voicePublicSchema.shape.refundStatus,
+  total_voice_seconds: z.number(),
+  frozen_evidence: z.unknown(),
+  scorecard: z.unknown(),
+  text_interview: z.unknown(),
+});
+export type VoiceRow = z.infer<typeof rowSchema>;
+export async function ownedVoiceSession(
+  sql: PlayTransaction,
+  userId: string,
+  id: string,
+) {
+  const [row] =
+    await sql`select * from interview_admin.voice_sessions where mock_id=${id} and user_id=${userId} and environment=${reportingEnvironment()}`;
+  if (!row) throw new ApiRequestError("Voice interview not found.", 404);
+  return rowSchema.parse(row);
+}
+export function publicVoiceSession(row: VoiceRow) {
+  return voicePublicSchema.parse({
+    mockId: row.mock_id,
+    state: row.state,
+    startedAt: row.setup_at.toISOString(),
+    deadlineAt: new Date(row.setup_at.getTime() + 30 * 60000).toISOString(),
+    phaseIndex: row.phase_index,
+    voiceSeconds: Math.max(
+      0,
+      Math.floor(
+        ((row.voice_ended_at?.getTime() ?? Date.now()) -
+          row.setup_at.getTime()) /
+          1000,
+      ),
+    ),
+    refundStatus: row.refund_status,
+  });
+}
+export function getVoiceSession(userId: string, id: string) {
+  return withPlayer(userId, async (sql) =>
+    publicVoiceSession(await ownedVoiceSession(sql, userId, id)),
+  );
+}
+export async function startVoiceSession(
+  userId: string,
+  id: string,
+  sdp: string,
+) {
+  voiceProviderSettings();
+  await withPlayer(userId, async (sql) => {
+    const [previous] =
+      await sql`select mock_id,total_voice_seconds from interview_admin.voice_sessions where mock_id=${id}`;
+    if (previous)
+      throw new ApiRequestError(
+        previous.total_voice_seconds >= 2100
+          ? "This mock has reached its voice time limit."
+          : "This voice mock was already started. Reconnecting is not available yet.",
+        409,
+      );
+    const [active] =
+      await sql`select 1 from interview_admin.voice_sessions where user_id=${userId} and environment=${reportingEnvironment()} and state in ('setting_up','active')`;
+    if (active)
+      throw new ApiRequestError(
+        "Another voice call is already open for this account.",
+        409,
+      );
+    await sql`insert into interview_admin.voice_sessions(mock_id,user_id,environment) values(${id},${userId},${reportingEnvironment()})`;
+    await takeVoiceCredit(sql, userId, id);
+  });
+  let call: Awaited<ReturnType<typeof createVoiceCall>> | undefined;
+  try {
+    call = await createVoiceCall(sdp);
+    const connected = call;
+    const row = await withPlayer(userId, async (sql) => {
+      await sql`update interview_admin.voice_sessions set call_id=${connected.callId},state=case when voice_ended_at is null then 'active' else state end,hangup_due=(voice_ended_at is not null) where mock_id=${id} and user_id=${userId}`;
+      return ownedVoiceSession(sql, userId, id);
+    });
+    if (row.voice_ended_at)
+      throw new ApiRequestError(
+        "Voice setup expired. Your credit was returned.",
+        409,
+      );
+    return { ...publicVoiceSession(row), answer: call.answer };
+  } catch (cause) {
+    if (call) await hangupVoiceCall(call.callId).catch(() => {});
+    await stopVoiceSession(userId, id, "setup_error");
+    throw cause instanceof ApiRequestError
+      ? cause
+      : new ApiRequestError(
+          "Voice connection failed. Your credit was returned.",
+          502,
+        );
+  }
+}
+export async function connectVoiceSession(userId: string, id: string) {
+  return withPlayer(userId, async (sql) => {
+    const row = await ownedVoiceSession(sql, userId, id);
+    if (row.voice_ended_at || Date.now() - row.setup_at.getTime() > 60000)
+      throw new ApiRequestError(
+        "Voice setup expired. Please return to the mock page.",
+        409,
+      );
+    await sql`update interview_admin.voice_sessions set connected_at=coalesce(connected_at,now()) where mock_id=${id}`;
+    return publicVoiceSession(await ownedVoiceSession(sql, userId, id));
+  });
+}
+export type EndReason =
+  VoiceEndReason | "setup_error" | "connection_timeout" | "server_error";
+/** /end receipt or successful cron hangup defines the end, never a client duration. */
+export async function stopVoiceSession(
+  userId: string,
+  id: string,
+  reason: EndReason,
+  hungUp = false,
+) {
+  const row = await withPlayer(userId, async (sql) => {
+    const previous = await ownedVoiceSession(sql, userId, id);
+    if (!previous.voice_ended_at) {
+      const early =
+        Date.now() - previous.setup_at.getTime() <= 180000 &&
+        [
+          "setup_error",
+          "connection_timeout",
+          "server_error",
+          "client_error",
+          "dropped",
+        ].includes(reason);
+      if (early) await refundVoiceCredit(sql, userId, id, "refund_early_error");
+      const nextState =
+        reason === "dropped" || reason === "idle"
+          ? "text"
+          : reason === "setup_error" || reason === "connection_timeout"
+            ? "ended"
+            : "ending";
+      await sql`update interview_admin.voice_sessions set voice_ended_at=now(),ended_at=case when ${nextState}='text' then null else least(now(),setup_at+interval '30 minutes') end,end_reason=${reason},state=${nextState},total_voice_seconds=greatest(0,floor(extract(epoch from now()-setup_at)))::int,refund_status=${early ? "early" : "none"},hangup_due=(call_id is not null) where mock_id=${id}`;
+    }
+    if (hungUp)
+      await sql`update interview_admin.voice_sessions set hangup_at=coalesce(hangup_at,now()),hangup_due=false where mock_id=${id}`;
+    return ownedVoiceSession(sql, userId, id);
+  });
+  if (row.call_id && !hungUp) {
+    try {
+      await hangupVoiceCall(row.call_id);
+      await withPlayer(
+        userId,
+        (sql) =>
+          sql`update interview_admin.voice_sessions set hangup_at=coalesce(hangup_at,now()),hangup_due=false where mock_id=${id}`,
+      );
+    } catch {
+      /* A scheduled retry keeps the provider call ID until shutdown succeeds. */
+    }
+  }
+  return publicVoiceSession(row);
+}
+export async function voiceMessages(
+  sql: PlayTransaction,
+  userId: string,
+  id: string,
+) {
+  const rows =
+    await sql`select payload from interview_admin.voice_session_events where mock_id=${id} and user_id=${userId} and kind='turn' order by (payload->>'position')::int,id`;
+  return rows
+    .map((row) => voiceTurnSchema.parse(row.payload))
+    .filter((turn) => !turn.interrupted)
+    .map((turn) => chatMessageSchema.parse(turn));
+}
+export async function saveVoiceTurn(
+  userId: string,
+  id: string,
+  input: unknown,
+) {
+  const value = voiceTurnSchema.parse(input);
+  const turn = value.interrupted
+    ? { ...value, content: "[Interviewer reply interrupted]" }
+    : value;
+  return withPlayer(userId, async (sql) => {
+    const session = await ownedVoiceSession(sql, userId, id);
+    if (
+      session.frozen_evidence ||
+      session.state === "ended" ||
+      Date.now() - session.setup_at.getTime() > 35 * 60000
+    )
+      throw new ApiRequestError("This transcript is closed.", 409);
+    const [previous] =
+      await sql`select payload from interview_admin.voice_session_events where mock_id=${id} and kind='turn' and event_key=${turn.itemId}`;
+    if (previous) {
+      if (
+        JSON.stringify(voiceTurnSchema.parse(previous.payload)) !==
+        JSON.stringify(turn)
+      )
+        throw new ApiRequestError("A saved turn cannot be rewritten.", 409);
+      return publicVoiceSession(session);
+    }
+    const [position] =
+      await sql`select 1 from interview_admin.voice_session_events where mock_id=${id} and kind='turn' and (payload->>'position')::int=${turn.position}`;
+    if (position)
+      throw new ApiRequestError(
+        "This transcript position is already saved.",
+        409,
+      );
+    const messages = [
+      ...(await voiceMessages(sql, userId, id)),
+      chatMessageSchema.parse(turn),
+    ];
+    if (
+      messages.length > 100 ||
+      Buffer.byteLength(JSON.stringify(messages), "utf8") >
+        MAX_TRANSCRIPT_BYTES - 10000
+    )
+      throw new ApiRequestError(
+        "This interview reached its conversation limit. End it for feedback.",
+        409,
+      );
+    await sql`insert into interview_admin.voice_session_events(id,mock_id,user_id,environment,event_key,kind,payload) values(${randomUUID()},${id},${userId},${reportingEnvironment()},${turn.itemId},'turn',${sql.json({ ...turn, serverStage: session.phase_index })})`;
+    return publicVoiceSession(session);
+  });
+}
+export async function saveVoiceUsage(
+  userId: string,
+  id: string,
+  input: unknown,
+) {
+  const value = voiceUsageSchema.parse(input);
+  return withPlayer(userId, async (sql) => {
+    await ownedVoiceSession(sql, userId, id);
+    const inserted =
+      await sql`insert into interview_admin.voice_session_events(id,mock_id,user_id,environment,event_key,kind,payload) values(${randomUUID()},${id},${userId},${reportingEnvironment()},${value.responseId},'usage',${sql.json(value)}) on conflict do nothing returning id`;
+    if (inserted.length)
+      await sql`update interview_admin.voice_sessions set audio_in=audio_in+${value.audioIn},cached_audio_in=cached_audio_in+${value.cachedAudioIn},audio_out=audio_out+${value.audioOut},text_in=text_in+${value.textIn},cached_text_in=cached_text_in+${value.cachedTextIn},text_out=text_out+${value.textOut} where mock_id=${id}`;
+    return { saved: true, source: "client_reported" };
+  });
+}
+export async function recordVoiceActivity(userId: string, id: string) {
+  return withPlayer(userId, async (sql) => {
+    await ownedVoiceSession(sql, userId, id);
+    await sql`update interview_admin.voice_sessions set last_audio_at=now() where mock_id=${id} and voice_ended_at is null`;
+    return { saved: true, source: "client_reported" };
+  });
+}

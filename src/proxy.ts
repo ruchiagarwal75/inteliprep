@@ -21,7 +21,7 @@ export async function proxy(request: NextRequest) {
   const config = supabaseConfiguration();
   if (
     config &&
-    /^\/(?:interview|play|progress|mock|admin|sign-in|auth|api\/(?:admin|interview|chat|play))(?:\/|$)/u.test(
+    /^\/(?:interview|play|progress|mock|admin|sign-in|auth|api\/(?:admin|interview|chat|play|voice))(?:\/|$)/u.test(
       request.nextUrl.pathname,
     )
   ) {
@@ -74,6 +74,7 @@ export const config = {
     "/api/interview/:path*",
     "/api/chat",
     "/api/play/:path*",
+    "/api/voice/:path*",
     "/((?!api/|_next/static|_next/image|favicon.ico|icon.svg|apple-icon.png|fonts/|practice-guide/).*)",
   ],
 };
