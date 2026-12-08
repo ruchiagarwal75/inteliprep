@@ -36,22 +36,41 @@ and grader settings still apply. There are no new email variables.
 
 ## Prepare cleanup and access
 
-1. Confirm that the hosting plan supports `* * * * *` for
-   `/api/cron/voice-sessions`. The checked-in Vercel job uses that schedule.
-   Vercel requires Pro or Enterprise for minute cron. A Hobby deployment rejects
-   that expression even when the voice flag is off. See
-   [cron usage and pricing](https://vercel.com/docs/cron-jobs/usage-and-pricing).
-   If another scheduler is used, replace the Vercel minute entry before release
-   and send `Authorization: Bearer <CRON_SECRET>` to the same route every minute.
-2. Confirm successful authenticated executions and monitor failed hangups.
-   Preview does not receive Vercel production cron invocations. For manual
-   Preview testing, schedule the protected Preview URL separately and configure
-   its deployment-protection access. Never enable voice on an environment with
-   no working cleanup job.
-3. Release reviewed code through the process in [deployment.md](deployment.md).
+1. In the Upstash QStash console, create two schedules with cron `* * * * *`
+   and method POST. Use the Production origin plus `/api/cron/voice-sessions`
+   for one destination, and the intended Preview URL plus that path for the other.
+   Use the stable Preview alias if it tracks the deployment you want to test.
+   Remove schedules for obsolete previews so they cannot keep processing the
+   shared Preview environment. No minute job remains in `vercel.json`; its daily
+   visitor-IP cleanup is unchanged. See [QStash schedules](https://upstash.com/docs/qstash/features/schedules).
+2. On each schedule, set destination header `Authorization` to
+   `Bearer <that environment's existing CRON_SECRET>`. Through the QStash REST
+   API, use `Upstash-Forward-Authorization: Bearer <CRON_SECRET>` to forward it.
+   The API request to QStash itself uses your QStash token, which is not the app's
+   cleanup secret. The route verifies the forwarded bearer with a constant-time
+   comparison. A QStash signature alone is not accepted. No new application
+   environment variables are required. See [header forwarding](https://upstash.com/docs/qstash/howto/publishing).
+3. For protected Preview, open Vercel project **Settings > Deployment Protection >
+   Protection Bypass for Automation**. Use an existing valid automation bypass
+   secret or create one yourself. Add destination header
+   `x-vercel-protection-bypass: <bypass secret>` to the Preview schedule.
+   Through the QStash REST API, use
+   `Upstash-Forward-x-vercel-protection-bypass: <bypass secret>`.
+   Keep bearer authorization too. The bypass passes Vercel protection; it does
+   not authorize cleanup inside the app. Keep secrets in headers rather than
+   destination URLs. No bypass cookie is needed for independent POST requests.
+   See [Vercel's automation bypass](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation).
+4. Confirm a successful delivery in each schedule's logs and monitor retries and
+   failed hangups. Incomplete cleanup returns 503 so QStash can retry safely.
+   A Vercel protection page means the bypass failed; an app 401 means the forwarded
+   bearer is missing or wrong. Never enable voice without working minute cleanup.
+   The first scheduled delivery can take up to a minute. These jobs can call the
+   live hangup API for existing calls, so you perform dashboard verification.
+   No schedules, secrets or dashboard settings were changed by the agent.
+5. Release reviewed code through the process in [deployment.md](deployment.md).
    Production comes only from Git `main`. No merge, push or deployment has been
    performed by this implementation.
-4. Sign in as the existing admin, open `/admin/users/<user-id>`, and grant a test
+6. Sign in as the existing admin, open `/admin/users/<user-id>`, and grant a test
    credit with a note. The same panel shows balance, history and repeated early
    refund flags. Credits belong to the selected deployment environment.
 

@@ -3,7 +3,7 @@ import { cleanupVoiceSessions } from "@/lib/voice/cleanup";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
-export async function GET(request: Request) {
+async function cleanup(request: Request) {
   const secret = process.env.CRON_SECRET;
   if (!secret || secret.length < 32)
     return Response.json(
@@ -27,3 +27,7 @@ export async function GET(request: Request) {
     );
   }
 }
+// QStash delivers POST by default. Both entry points require the forwarded
+// application bearer secret; a signature or Vercel bypass header alone is not auth.
+export const POST = cleanup;
+export const GET = cleanup;

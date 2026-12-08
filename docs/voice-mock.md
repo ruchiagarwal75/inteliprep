@@ -137,7 +137,7 @@ checks and existing request limits:
 | `POST /api/voice/session/:id/fallback` | Publish the same mock and original clock to the existing text workspace |
 | `POST /api/voice/session/:id/grade` | Freeze transcript and final board, then use the existing scorecard |
 | `POST /api/admin/users/:id/voice-credits` | Grant or revoke credits with a note |
-| `GET /api/cron/voice-sessions` | Authenticated scheduled cleanup and hangup retries |
+| `POST /api/cron/voice-sessions` | QStash cleanup with forwarded bearer auth; authenticated GET also supported |
 
 The free preflight checks microphone access, a live meter, sound playback and ICE
 gathering through a public STUN server. The start button stays disabled until all
@@ -166,7 +166,7 @@ separate voice project.
 
 `/end` receipt or a successful server hangup, whichever comes first, determines
 voice duration from server setup time. Browser duration and token reports never
-determine credits. Cron scans a bounded batch and performs provider requests
+determine credits. QStash calls each environment every minute. Cleanup scans a bounded batch and performs provider requests
 outside SQL transactions. Failed hangups remain due for retry.
 
 The cleanup job starts hard-cap hangup at minute 34, allowing the normal minute
