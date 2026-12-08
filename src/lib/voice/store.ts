@@ -18,6 +18,8 @@ import {
 } from "./protocol";
 import { chatMessageSchema } from "@/lib/chat";
 import { MAX_TRANSCRIPT_BYTES } from "@/lib/interview-transcript";
+import { inferCandidateAction } from "@/lib/candidate-actions";
+import { nextVoicePhase, VOICE_LEVEL_CONFIG } from "./pacing";
 const rowSchema = z.object({
   mock_id: z.uuid(),
   user_id: z.uuid(),
@@ -31,6 +33,7 @@ const rowSchema = z.object({
   call_id: z.string().nullable(),
   refund_status: voicePublicSchema.shape.refundStatus,
   total_voice_seconds: z.number(),
+  duration_minutes: z.number().int().positive(),
   frozen_evidence: z.unknown(),
   scorecard: z.unknown(),
   text_interview: z.unknown(),
@@ -51,7 +54,9 @@ export function publicVoiceSession(row: VoiceRow) {
     mockId: row.mock_id,
     state: row.state,
     startedAt: row.setup_at.toISOString(),
-    deadlineAt: new Date(row.setup_at.getTime() + 30 * 60000).toISOString(),
+    deadlineAt: new Date(
+      row.setup_at.getTime() + row.duration_minutes * 60000,
+    ).toISOString(),
     phaseIndex: row.phase_index,
     voiceSeconds: Math.max(
       0,
@@ -92,7 +97,7 @@ export async function startVoiceSession(
         "Another voice call is already open for this account.",
         409,
       );
-    await sql`insert into interview_admin.voice_sessions(mock_id,user_id,environment) values(${id},${userId},${reportingEnvironment()})`;
+    await sql`insert into interview_admin.voice_sessions(mock_id,user_id,environment,duration_minutes) values(${id},${userId},${reportingEnvironment()},${VOICE_LEVEL_CONFIG.mid.durationMinutes})`;
     await takeVoiceCredit(sql, userId, id);
   });
   let call: Awaited<ReturnType<typeof createVoiceCall>> | undefined;
@@ -240,7 +245,20 @@ export async function saveVoiceTurn(
         409,
       );
     await sql`insert into interview_admin.voice_session_events(id,mock_id,user_id,environment,event_key,kind,payload) values(${randomUUID()},${id},${userId},${reportingEnvironment()},${turn.itemId},'turn',${sql.json({ ...turn, serverStage: session.phase_index })})`;
-    return publicVoiceSession(session);
+    if (turn.role === "user") {
+      const action = turn.action ?? inferCandidateAction(turn.content);
+      const next = nextVoicePhase(
+        {
+          phaseIndex: session.phase_index,
+          enteredAt: session.phase_entered_at.getTime(),
+          startedAt: session.setup_at.getTime(),
+        },
+        action === "review" || (session.phase_index === 0 && action === "draw"),
+      );
+      if (next !== session.phase_index)
+        await sql`update interview_admin.voice_sessions set phase_index=${next},phase_entered_at=now() where mock_id=${id}`;
+    }
+    return publicVoiceSession(await ownedVoiceSession(sql, userId, id));
   });
 }
 export async function saveVoiceUsage(

@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { ApiRequestError } from "@/lib/api-request";
+import { voiceInstructions } from "./instructions";
 export function voiceProviderSettings() {
   const key = process.env.OPENAI_VOICE_API_KEY;
   if (!key?.trim() || (process.env.CRON_SECRET?.length ?? 0) < 32)
@@ -37,8 +38,7 @@ export function voiceSessionConfiguration() {
     max_output_tokens: 800,
     tracing: null,
     tools: [],
-    instructions:
-      "You are a senior engineer conducting an English system design interview. Ask one short question at a time. Never reveal a score or an answer. Wait for the candidate.\n\nProblem: enterprise RAG assistant. Level: Mid. Interview length: 30 minutes.",
+    instructions: voiceInstructions(),
     audio: {
       input: {
         transcription: {
