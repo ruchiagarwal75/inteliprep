@@ -23,6 +23,11 @@ export async function voiceTextFallback(userId: string, id: string) {
         problem = getProblem("enterprise-rag-assistant");
       if (!problem)
         throw new ApiRequestError("Interview configuration unavailable.", 503);
+      if (row.refund_review_required)
+        throw new ApiRequestError(
+          "This call ended early. Automatic client-error refunds pause after two early refunds in 30 days. Your drawing and transcript are saved, and the app owner can review the credit. End this interview for an unscored result.",
+          410,
+        );
       if (row.refund_status === "early" || !row.connected_at)
         throw new ApiRequestError(
           "This early call ended and its credit was returned. Your drawing and transcript are saved. End this interview for an unscored result, or start another voice mock from Mock.",

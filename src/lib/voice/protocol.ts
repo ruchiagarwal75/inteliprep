@@ -18,6 +18,7 @@ export const voicePublicSchema = z.object({
   phaseIndex: z.number().int().min(0).max(4),
   voiceSeconds: z.number().int().nonnegative(),
   refundStatus: z.enum(["none", "early", "midcall"]),
+  refundReviewRequired: z.boolean().optional(),
   mutedUntil: z.iso.datetime().nullable().optional(),
   transcript: z
     .object({

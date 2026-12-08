@@ -20,7 +20,13 @@ import { requireCandidateIdentity } from "@/lib/candidate-auth";
 import { CandidateAuthError } from "@/lib/supabase-config";
 import { withPlayer } from "@/lib/play/database";
 import { voiceBalance, adminVoiceCredits } from "@/lib/voice/credits";
-import { voiceMessages, voiceTurns, saveVoiceTurn } from "@/lib/voice/store";
+import {
+  voiceMessages,
+  voiceTurns,
+  saveVoiceTurn,
+  stopVoiceSession,
+  startVoiceSession,
+} from "@/lib/voice/store";
 let db: Awaited<ReturnType<typeof startPlayPostgres>>,
   calls = 0;
 const provider = vi.fn();
@@ -158,7 +164,7 @@ it("hangs up and refunds an unconnected call after 60 seconds, including when th
   });
   expect(row.hangup_at).not.toBeNull();
 });
-it("refunds early client errors, flags more than two in 30 days, and never refunds a later drop", async () => {
+it("refunds the first two early client errors and holds later cases for admin review", async () => {
   await grant();
   for (let i = 0; i < 3; i++) {
     const id = crypto.randomUUID();
@@ -168,6 +174,81 @@ it("refunds early client errors, flags more than two in 30 days, and never refun
     await send(id, "end", { reason: "client_error" });
   }
   expect((await adminVoiceCredits(user)).flagged).toBe(true);
+  const summary = await adminVoiceCredits(user);
+  expect(summary.earlyRefunds).toBe(2);
+  expect(summary.reviewCases).toHaveLength(1);
+  expect(summary.reviewCases[0].end_reason).toBe("client_error");
+  expect(await voiceBalance(user)).toBe(0);
+});
+it("still refunds server-visible setup, timeout and server errors after the client refund allowance", async () => {
+  await grant();
+  for (let i = 0; i < 2; i++) {
+    const id = crypto.randomUUID();
+    await begin(id);
+    await send(id, "connected");
+    await send(id, "end", { reason: "client_error" });
+  }
+  provider.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  expect((await begin()).status).toBe(502);
+  const timeout = crypto.randomUUID();
+  await startVoiceSession(user, timeout, "v=0\r\nsynthetic-offer");
+  await db.operator`update interview_admin.voice_sessions set setup_at=now()-interval '70 seconds' where mock_id=${timeout}`;
+  await cleanup();
+  const server = crypto.randomUUID();
+  await startVoiceSession(user, server, "v=0\r\nsynthetic-offer");
+  await send(server, "connected");
+  await stopVoiceSession(user, server, "server_error");
+  expect(await voiceBalance(user)).toBe(1);
+  const summary = await adminVoiceCredits(user);
+  expect(summary.earlyRefunds).toBe(5);
+  expect(summary.reviewCases).toHaveLength(0);
+  expect((await send(server, "end", { reason: "server_error" })).status).toBe(
+    400,
+  );
+});
+it("counts refunds for the same user across environments and expires the allowance after 30 days", async () => {
+  await grant();
+  for (const environment of ["preview", "production"]) {
+    const id = crypto.randomUUID();
+    await db.operator`insert into interview_admin.voice_sessions(mock_id,user_id,environment,state,voice_ended_at) values(${id},${user},${environment},'ended',now())`;
+    await db.operator`insert into interview_admin.voice_credit_ledger(id,user_id,environment,delta,reason,mock_id,operation_id) values(${crypto.randomUUID()},${user},${environment},1,'refund_early_error',${id},${id})`;
+  }
+  const held = crypto.randomUUID();
+  await begin(held);
+  await send(held, "connected");
+  const response = await send(held, "end", { reason: "dropped" });
+  expect(await response.json()).toMatchObject({
+    refundStatus: "none",
+    refundReviewRequired: true,
+  });
+  await db.operator`update interview_admin.voice_credit_ledger set created_at=now()-interval '31 days' where reason='refund_early_error'`;
+  await grant();
+  const fresh = crypto.randomUUID();
+  await begin(fresh);
+  await send(fresh, "connected");
+  expect(
+    await (await send(fresh, "end", { reason: "client_error" })).json(),
+  ).toMatchObject({ refundStatus: "early", refundReviewRequired: false });
+});
+it("serializes competing early failures so only the remaining automatic refund is issued", async () => {
+  await grant();
+  const prior = crypto.randomUUID();
+  await db.operator`insert into interview_admin.voice_sessions(mock_id,user_id,environment,state,voice_ended_at) values(${prior},${user},'test','ended',now())`;
+  await db.operator`insert into interview_admin.voice_credit_ledger(id,user_id,environment,delta,reason,mock_id,operation_id) values(${crypto.randomUUID()},${user},'test',1,'refund_early_error',${prior},${prior})`;
+  const ids = [crypto.randomUUID(), crypto.randomUUID()];
+  for (const id of ids) {
+    await db.operator`insert into interview_admin.voice_sessions(mock_id,user_id,environment,state,connected_at) values(${id},${user},'test','ending',now())`;
+    await db.operator`insert into interview_admin.voice_credit_ledger(id,user_id,environment,delta,reason,mock_id,operation_id) values(${crypto.randomUUID()},${user},'test',-1,'mock_start',${id},${id})`;
+  }
+  const results = await Promise.all(
+    ids.map((id) => stopVoiceSession(user, id, "client_error")),
+  );
+  expect(
+    results.filter((result) => result.refundStatus === "early"),
+  ).toHaveLength(1);
+  expect(results.filter((result) => result.refundReviewRequired)).toHaveLength(
+    1,
+  );
   expect(await voiceBalance(user)).toBe(1);
 });
 it("keeps a later drop in text without refunding the credit", async () => {

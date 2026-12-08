@@ -37,6 +37,16 @@ export async function refundVoiceCredit(
 ) {
   await sql`insert into interview_admin.voice_credit_ledger(id,user_id,environment,delta,reason,mock_id,operation_id) select ${randomUUID()},${userId},${reportingEnvironment()},1,${reason},${mockId},${mockId} where exists(select 1 from interview_admin.voice_credit_ledger where user_id=${userId} and environment=${reportingEnvironment()} and mock_id=${mockId} and reason='mock_start') on conflict do nothing`;
 }
+/** The caller holds the same per-user lock across environments and credit writers. */
+export async function recentEarlyVoiceRefunds(
+  sql: PlayTransaction,
+  userId: string,
+) {
+  const [row] = await sql<
+    { count: number }[]
+  >`select count(*)::int as count from interview_admin.voice_credit_ledger where user_id=${userId} and reason='refund_early_error' and created_at>now()-interval '30 days'`;
+  return row.count;
+}
 export const creditCommand = z.strictObject({
   operationId: z.uuid(),
   delta: z
@@ -55,14 +65,22 @@ export async function adminVoiceCredits(userId: string) {
     const balance = await creditBalance(sql, userId);
     const history =
       await sql`select id,delta,reason,mock_id,actor_id,note,created_at from interview_admin.voice_credit_ledger where user_id=${userId} and environment=${reportingEnvironment()} order by created_at desc,id desc limit 100`;
-    const [flags] = await sql<
-      { early_refunds: number }[]
-    >`select count(*)::int as early_refunds from interview_admin.voice_credit_ledger where user_id=${userId} and environment=${reportingEnvironment()} and reason='refund_early_error' and created_at>now()-interval '30 days'`;
+    const earlyRefunds = await recentEarlyVoiceRefunds(sql, userId);
+    const reviewCases = await sql<
+      {
+        mock_id: string;
+        environment: string;
+        end_reason: string;
+        voice_ended_at: Date;
+        total_voice_seconds: number;
+      }[]
+    >`select mock_id,environment,end_reason,voice_ended_at,total_voice_seconds from interview_admin.voice_sessions where user_id=${userId} and refund_review_required order by voice_ended_at desc limit 100`;
     return {
       balance,
       history,
-      earlyRefunds: flags.early_refunds,
-      flagged: flags.early_refunds > 2,
+      earlyRefunds,
+      flagged: earlyRefunds >= 2 || reviewCases.length > 0,
+      reviewCases,
     };
   });
 }

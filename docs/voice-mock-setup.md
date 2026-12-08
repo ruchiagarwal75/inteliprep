@@ -14,9 +14,11 @@ until the database and scheduled cleanup are ready. See the
    three private tables and their permissions. It does not change course progress
    or backfill credits. The existing `npm run db:admin` script does not apply it.
    Then apply [`20261208064021_voice_muted_grace.sql`](../supabase/migrations/20261208064021_voice_muted_grace.sql).
-   It adds server mute and heartbeat timestamps. If the base migration is already
-   installed, apply only this follow-up. No remote migration has been applied by
-   the agent.
+   It adds server mute and heartbeat timestamps. Then apply
+   [`20261208064536_voice_refund_review.sql`](../supabase/migrations/20261208064536_voice_refund_review.sql)
+   for manual-review flags. If the base migration is already installed, apply
+   only missing follow-ups in filename order. No remote migration has been
+   applied by the agent.
 2. In OpenAI, create a separate voice project with its own budget and a server
    API key. Confirm access to `gpt-realtime-2.1`, transcription and the Realtime
    call setup and hangup endpoints. Review that project's data controls. The
@@ -109,14 +111,20 @@ steps make live OpenAI calls only when you deliberately start a real call.
    15 minutes to see an unscored result. After 15 minutes and meaningful answers
    in two stages, confirm the ordinary weighted scorecard is eligible.
 7. Interrupt the connection inside three minutes. Confirm one refund and an
-   unscored end. After three minutes, confirm a drop continues in text with the
+   unscored end for each of the first two early refunds in 30 days. Then confirm
+   browser-reported errors stop automatic refunds and appear under **Client
+   errors for manual review** in the admin credit panel. Server-visible setup,
+   timeout and server failures must still refund. The allowance counts the same
+   user across environments. If you approve a held case, grant one credit with
+   the mock ID in the note. The case remains in the audit list. After three
+   minutes, confirm a drop continues in text with the
    same transcript, drawing, draft and original 30-minute deadline. Confirm no
    extra credit is charged and no game progress or free boss attempt changes.
 8. Check two minutes without audio, the 30-minute work cutoff and server hangup
    by the 35-minute cap under a healthy minute schedule. Confirm that closing the
    tab before connection still leads to a refund on cleanup. Inspect retry status
-   if the provider hangup fails. More than two early refunds in 30 days must show
-   the admin flag.
+   if the provider hangup fails. After two early refunds in 30 days, the admin
+   panel must show the automatic client-error refund restriction.
 9. Check the privacy disclosure before and during the call. On mobile, iPad,
    Firefox and other unsupported browsers, confirm **Voice needs desktop Chrome,
    Edge or Safari.** No voice start is offered.

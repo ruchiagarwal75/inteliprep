@@ -4,7 +4,11 @@ import { z } from "zod";
 import { withPlayer, type PlayTransaction } from "@/lib/play/database";
 import { reportingEnvironment } from "@/lib/admin-config";
 import { ApiRequestError } from "@/lib/api-request";
-import { takeVoiceCredit, refundVoiceCredit } from "./credits";
+import {
+  takeVoiceCredit,
+  refundVoiceCredit,
+  recentEarlyVoiceRefunds,
+} from "./credits";
 import {
   createVoiceCall,
   hangupVoiceCall,
@@ -45,6 +49,7 @@ const rowSchema = z.object({
   scorecard: z.unknown(),
   text_interview: z.unknown(),
   muted_at: z.coerce.date().nullable(),
+  refund_review_required: z.boolean(),
 });
 export type VoiceRow = z.infer<typeof rowSchema>;
 export async function ownedVoiceSession(
@@ -76,6 +81,7 @@ export function publicVoiceSession(row: VoiceRow) {
       ),
     ),
     refundStatus: row.refund_status,
+    refundReviewRequired: row.refund_review_required,
     mutedUntil: row.muted_at
       ? new Date(row.muted_at.getTime() + 5 * 60000).toISOString()
       : null,
@@ -172,7 +178,13 @@ export async function stopVoiceSession(
           "client_error",
           "dropped",
         ].includes(reason);
-      if (early) await refundVoiceCredit(sql, userId, id, "refund_early_error");
+      const clientReported = reason === "client_error" || reason === "dropped";
+      const reviewRequired =
+        early &&
+        clientReported &&
+        (await recentEarlyVoiceRefunds(sql, userId)) >= 2;
+      if (early && !reviewRequired)
+        await refundVoiceCredit(sql, userId, id, "refund_early_error");
       const nextState =
         reason === "dropped" && early
           ? "ending"
@@ -181,7 +193,7 @@ export async function stopVoiceSession(
             : reason === "setup_error" || reason === "connection_timeout"
               ? "ended"
               : "ending";
-      await sql`update interview_admin.voice_sessions set voice_ended_at=now(),ended_at=case when ${nextState}='text' then null else least(now(),setup_at+interval '30 minutes') end,end_reason=${reason},state=${nextState},total_voice_seconds=greatest(0,floor(extract(epoch from now()-setup_at)))::int,refund_status=${early ? "early" : "none"},hangup_due=(call_id is not null) where mock_id=${id}`;
+      await sql`update interview_admin.voice_sessions set voice_ended_at=now(),ended_at=case when ${nextState}='text' then null else least(now(),setup_at+interval '30 minutes') end,end_reason=${reason},state=${nextState},total_voice_seconds=greatest(0,floor(extract(epoch from now()-setup_at)))::int,refund_status=${early && !reviewRequired ? "early" : "none"},refund_review_required=${reviewRequired},hangup_due=(call_id is not null) where mock_id=${id}`;
     }
     if (hungUp)
       await sql`update interview_admin.voice_sessions set hangup_at=coalesce(hangup_at,now()),hangup_due=false where mock_id=${id}`;

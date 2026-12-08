@@ -95,9 +95,10 @@ export function VoicePreflight({
       </p>
       <p>Use headphones. Laptop speakers can echo into your microphone.</p>
       <p>
-        One credit is used during connection setup. If setup fails, it is
-        returned. Voice practice keeps your course progress and free boss
-        attempt as they are.
+        One credit is used during connection setup. Server setup failures return
+        it. After two early refunds in 30 days, connection failures reported by
+        your browser need manual review. Voice practice keeps your course
+        progress and free boss attempt as they are.
       </p>
       <p>
         {VOICE_PRIVACY_COPY}{" "}

@@ -114,9 +114,15 @@ One credit is debited before provider setup in the same transaction that creates
 the mock. Setup failure refunds it. A call that never connects is refunded after
 60 seconds, including when the browser disappears. The minute job can discover
 that timeout later than 60 seconds. Server errors and client-reported connection
-errors within the first three minutes also refund once. More than two early
-refunds in 30 days are flagged on that user's admin credit panel. The flag counts
-both error sources. Provider call IDs stay private for hangup and a future observer.
+errors within the first three minutes refund once until the user has received
+two early refunds in 30 days. After that, client-reported `client_error` and
+`dropped` failures are held for manual review without an automatic credit.
+Server-visible `setup_error`, `connection_timeout` and `server_error` remain
+refundable. Counting uses the same per-user transaction lock across environments,
+so competing failures cannot spend the remaining refund allowance twice.
+The admin credit panel shows held mocks, reason, environment, duration and time.
+An approved manual grant includes the mock ID in its note; the case remains an
+audit entry. Provider call IDs stay private for hangup and a future observer.
 
 ## Routes and browser flow
 

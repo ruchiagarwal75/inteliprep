@@ -44,8 +44,26 @@ export function AdminVoiceCredits({
       <p>Balance: {data.balance}</p>
       {data.flagged && (
         <p role="status">
-          Review required: {data.earlyRefunds} early refunds in 30 days.
+          {data.earlyRefunds} early refunds in 30 days. Automatic client-error
+          refunds pause after two; server-visible failures remain refundable.
         </p>
+      )}
+      {data.reviewCases.length > 0 && (
+        <section aria-label="Voice refund review">
+          <h4>Client errors for manual review</h4>
+          <p>
+            These credits were not refunded automatically. If you approve a
+            refund, grant one credit and include the mock ID in the note.
+          </p>
+          <ul>
+            {data.reviewCases.map((row) => (
+              <li key={row.mock_id}>
+                Mock {row.mock_id} · {row.environment} · {row.end_reason} ·{" "}
+                {String(row.voice_ended_at)} · {row.total_voice_seconds} seconds
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       <form onSubmit={submit} className="flex flex-wrap gap-3">
         <label>

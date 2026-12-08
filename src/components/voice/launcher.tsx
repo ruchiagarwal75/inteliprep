@@ -59,7 +59,7 @@ export function VoiceLauncher({
       await call.end("client_error").catch(() => {});
       call.fail();
       setError(
-        "Voice could not start. Your work is saved if a mock was created. Any early connection failure is refunded.",
+        "Voice could not start. Your work is saved if a mock was created. Server setup failures return a credit. Repeated connection failures reported by your browser may need manual review.",
       );
     } finally {
       setBusy(false);

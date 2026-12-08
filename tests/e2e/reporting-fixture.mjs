@@ -99,6 +99,7 @@ export async function startReportingFixture(key, cert) {
       "20261117022458_play_guest_events.sql",
       "20261208045037_voice_credit_ledger.sql",
       "20261208064021_voice_muted_grace.sql",
+      "20261208064536_voice_refund_review.sql",
     ])
       await operator.unsafe(
         readFileSync(resolve("supabase/migrations", name), "utf8"),
