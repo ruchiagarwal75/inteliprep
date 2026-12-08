@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { readFile } from "node:fs/promises";
+import { applyVoiceMigrations } from "./fixtures/voice-migrations";
 import {
   startPlayPostgres,
   PLAY_TEST_USER as user,
@@ -26,12 +26,7 @@ vi.mock("@/lib/reporting-db", () => ({
 }));
 beforeAll(async () => {
   db = await startPlayPostgres();
-  await db.operator.unsafe(
-    await readFile(
-      "supabase/migrations/20261208045037_voice_credit_ledger.sql",
-      "utf8",
-    ),
-  );
+  await applyVoiceMigrations(db.operator);
 }, 30000);
 beforeEach(async () => {
   vi.stubEnv("VERCEL_ENV", "test");

@@ -57,8 +57,7 @@ export const POST = voiceApi(
             await saveVoiceTranscriptionUsage(user, id, body),
           );
         case "activity":
-          z.strictObject({ audio: z.literal(true) }).parse(body);
-          return Response.json(await recordVoiceActivity(user, id));
+          return Response.json(await recordVoiceActivity(user, id, body));
         default:
           throw new ApiRequestError("Not found.", 404);
       }

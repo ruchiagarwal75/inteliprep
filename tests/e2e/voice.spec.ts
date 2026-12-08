@@ -527,6 +527,53 @@ test("warns at 180 turns and automatically ends voice for grading at 200", async
   expect(saved.messages).toHaveLength(200);
   expect(saved.hasEnded).toBe(true);
 });
+test("muted drawing time has a five-minute countdown and sends heartbeats before idle close", async ({
+  page,
+  context,
+}) => {
+  await signIn(context, "voiceQa");
+  await fakeDevices(page);
+  await mockCall(page);
+  const activity: Record<string, unknown>[] = [],
+    ends: Record<string, unknown>[] = [];
+  await page.clock.install();
+  page.on("request", (request) => {
+    if (request.url().endsWith("/activity"))
+      activity.push(request.postDataJSON());
+    if (request.url().endsWith("/end")) ends.push(request.postDataJSON());
+  });
+  await page.goto("/interview/voice");
+  await page
+    .getByRole("button", { name: "Check microphone and connection" })
+    .click();
+  await page.getByRole("button", { name: "Play test sound" }).click();
+  await page
+    .getByRole("button", {
+      name: "Start voice interview (1 credit)",
+      exact: true,
+    })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Mute", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Mute", exact: true }).click();
+  await expect(page.getByText(/Muted\. Unmute within 05:00/)).toBeVisible();
+  await page.clock.fastForward(120000);
+  await expect(page.getByText(/Muted\. Unmute within 03:00/)).toBeVisible();
+  expect(ends).toHaveLength(0);
+  await expect
+    .poll(() => activity.filter((value) => value.muted === true).length)
+    .toBeGreaterThanOrEqual(2);
+  await page.clock.fastForward(180000);
+  await expect
+    .poll(() => ends.some((value) => value.reason === "idle"))
+    .toBe(true);
+  expect(
+    await page.evaluate(() =>
+      window.voiceTest.tracks.every((track) => track.readyState === "ended"),
+    ),
+  ).toBe(true);
+});
 test("mobile sees the supported-browser message without a voice start", async ({
   page,
   context,

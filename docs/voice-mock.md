@@ -146,8 +146,15 @@ element for the actual call, including Safari's sound unlock.
 
 The call supports spoken and typed answers, a live transcript, mute and End call.
 Mute disables outgoing microphone tracks, cancels output and blocks new model
-responses. Space remains available to Excalidraw. Finished turns save locally
-before upload, using the existing 8,000-character message and 96,000-byte transcript
+responses. Space remains available to Excalidraw.
+
+During mute, browser heartbeats keep the call alive for up to five minutes, with
+a visible countdown. The server records the first mute timestamp and does not
+extend that deadline for repeated heartbeats. Missing heartbeats still allow
+abandoned-call cleanup after two minutes. Unmuting restores the normal two-minute
+idle window. The 30-minute interview deadline and 35-minute shutdown cap still apply.
+
+Finished turns save locally before upload, using the existing 8,000-character message and 96,000-byte transcript
 limits, with up to 200 voice turns. Confirmed consecutive same-speaker segments
 merge when ordering and playback permit it. Immutable revisions preserve the
 original events. Delayed ASR and interrupted speech are not merged when doing so
@@ -191,7 +198,7 @@ settings over its data channel. The server still owns credits and scheduled
 hangup. A future observer can use the stored provider call ID to strengthen
 verification. Idle cleanup uses browser activity receipts and can run on the
 next minute tick after two quiet minutes. The normal browser also closes at
-two minutes.
+two minutes when unmuted, or at the five-minute continuous-mute deadline.
 
 ## Changed files and verification
 

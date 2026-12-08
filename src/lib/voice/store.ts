@@ -15,6 +15,7 @@ import {
   voiceTurnSchema,
   voiceUsageSchema,
   voiceTranscriptionUsageSchema,
+  voiceActivityInput,
   type VoiceEndReason,
 } from "./protocol";
 import { chatMessageSchema } from "@/lib/chat";
@@ -43,6 +44,7 @@ const rowSchema = z.object({
   frozen_evidence: z.unknown(),
   scorecard: z.unknown(),
   text_interview: z.unknown(),
+  muted_at: z.coerce.date().nullable(),
 });
 export type VoiceRow = z.infer<typeof rowSchema>;
 export async function ownedVoiceSession(
@@ -74,6 +76,9 @@ export function publicVoiceSession(row: VoiceRow) {
       ),
     ),
     refundStatus: row.refund_status,
+    mutedUntil: row.muted_at
+      ? new Date(row.muted_at.getTime() + 5 * 60000).toISOString()
+      : null,
   });
 }
 export function getVoiceSession(userId: string, id: string) {
@@ -335,11 +340,18 @@ export async function saveVoiceUsage(
     return { saved: true, source: "client_reported" };
   });
 }
-export async function recordVoiceActivity(userId: string, id: string) {
+export async function recordVoiceActivity(
+  userId: string,
+  id: string,
+  input: unknown,
+) {
+  const activity = voiceActivityInput.parse(input);
   return withPlayer(userId, async (sql) => {
-    await ownedVoiceSession(sql, userId, id);
-    await sql`update interview_admin.voice_sessions set last_audio_at=now() where mock_id=${id} and voice_ended_at is null`;
-    return { saved: true, source: "client_reported" };
+    const row = await ownedVoiceSession(sql, userId, id);
+    if (row.voice_ended_at)
+      throw new ApiRequestError("This call has ended.", 410);
+    await sql`update interview_admin.voice_sessions set last_heartbeat_at=now(),last_audio_at=case when ${activity.audio} or (muted_at is not null and not ${activity.muted}) then now() else last_audio_at end,muted_at=case when ${activity.muted} then coalesce(muted_at,now()) else null end where mock_id=${id}`;
+    return publicVoiceSession(await ownedVoiceSession(sql, userId, id));
   });
 }
 export async function saveVoiceTranscriptionUsage(

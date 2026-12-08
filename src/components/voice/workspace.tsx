@@ -80,6 +80,7 @@ export function VoiceWorkspace({
     [error, setError] = useState(""),
     [status, setStatus] = useState("Saved in this browser"),
     [muted, setMuted] = useState(false),
+    [muteRemaining, setMuteRemaining] = useState(300),
     [level, setLevel] = useState(0),
     [speaking, setSpeaking] = useState(false),
     [ended, setEnded] = useState(initial.hasEnded),
@@ -146,6 +147,16 @@ export function VoiceWorkspace({
     },
     [storage],
   );
+  const heartbeat = useCallback(async () => {
+    if (!call) return;
+    const response = await post("activity", {
+      audio: !call.isMuted && Date.now() - call.lastAudio < 15000,
+      muted: call.isMuted,
+    });
+    const state = voicePublicSchema.parse(await response.json());
+    if (state.mutedUntil)
+      call.syncMuteDeadline(state.mutedUntil, initial.clockOffsetMs);
+  }, [call, post, initial.clockOffsetMs]);
   const upload = useCallback(
     async (turn: VoiceTurn) => {
       const response = await post("turns", turn),
@@ -423,11 +434,8 @@ export function VoiceWorkspace({
       try {
         setLevel(call.level());
         setSpeaking(call.speaking);
-        if (
-          Date.now() - call.lastAudio >= 120000 &&
-          !ending.current &&
-          !idleTriggered.current
-        ) {
+        if (call.isMuted) setMuteRemaining(call.muteRemainingSeconds());
+        if (call.idleExpired() && !ending.current && !idleTriggered.current) {
           idleTriggered.current = true;
           call.close();
           setLost(true);
@@ -443,8 +451,8 @@ export function VoiceWorkspace({
       }
     }, 100);
     const activity = setInterval(() => {
-      if (Date.now() - call.lastAudio < 15000)
-        void post("activity", { audio: true }).catch(() => {});
+      if (call.isMuted || Date.now() - call.lastAudio < 15000)
+        void heartbeat().catch(() => {});
     }, 15000);
     const unload = () => {
       void call.end("dropped").catch(() => {});
@@ -455,7 +463,7 @@ export function VoiceWorkspace({
       clearInterval(activity);
       window.removeEventListener("beforeunload", unload);
     };
-  }, [call, ended, post, continueText]);
+  }, [call, ended, post, continueText, heartbeat]);
   useEffect(() => {
     if (timer.expired && !ended) {
       const task = setTimeout(() => void finish("deadline"), 0);
@@ -594,6 +602,12 @@ export function VoiceWorkspace({
                 for (const turn of recorder.interrupt()) record(turn);
                 call?.mute(next);
                 setMuted(next);
+                setMuteRemaining(call?.muteRemainingSeconds() ?? 300);
+                void heartbeat().catch(() =>
+                  setError(
+                    "Your microphone is muted, but the connection heartbeat failed. Checking again shortly.",
+                  ),
+                );
               }}
             >
               {muted ? "Unmute" : "Mute"}
@@ -618,7 +632,12 @@ export function VoiceWorkspace({
             {transcriptStatus.near && (
               <p role="status">{VOICE_LIMIT_WARNING}</p>
             )}
-            {muted && <p>Muted. The call closes after two quiet minutes.</p>}
+            {muted && (
+              <p>
+                Muted. Unmute within {formatInterviewTime(muteRemaining)} to
+                keep this call open. The interview timer keeps running.
+              </p>
+            )}
             {busy && (
               <p role="status">
                 Saving your interview and preparing the next screen...

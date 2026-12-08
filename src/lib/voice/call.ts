@@ -1,17 +1,39 @@
 import type { VoiceDevices } from "./browser";
 import { micLevel } from "./browser";
 import { voiceStartResult, type VoiceEndReason } from "./protocol";
+import { VoiceIdleClock } from "./idle";
 export class VoiceCall {
   private sink?: (event: unknown) => void;
   private buffered: unknown[] = [];
-  private muted = false;
+  private idle = new VoiceIdleClock();
+  private get muted() {
+    return this.idle.mutedUntil !== undefined;
+  }
+  get isMuted() {
+    return this.muted;
+  }
+  get lastAudio() {
+    return this.idle.lastAudio;
+  }
+  muteRemainingSeconds() {
+    return this.idle.remaining();
+  }
+  idleExpired() {
+    return this.idle.expired();
+  }
+  syncMuteDeadline(value: string, offsetMs: number) {
+    if (this.idle.mutedUntil !== undefined)
+      this.idle.mutedUntil = Math.min(
+        this.idle.mutedUntil,
+        Date.parse(value) - offsetMs,
+      );
+  }
   private closed = false;
   private disposeTimer?: ReturnType<typeof setTimeout>;
   private pendingTyped = false;
   private responding = false;
   speaking = false;
   candidateSpeaking = false;
-  lastAudio = Date.now();
   constructor(
     readonly devices: VoiceDevices,
     private request: typeof fetch,
@@ -137,7 +159,7 @@ export class VoiceCall {
     return response;
   }
   mute(value: boolean) {
-    this.muted = value;
+    this.idle.mute(value);
     for (const track of this.devices.stream.getAudioTracks())
       track.enabled = !value;
     this.devices.speaker.muted = value;
@@ -202,7 +224,7 @@ export class VoiceCall {
   }
   level() {
     const level = this.muted ? 0 : micLevel(this.devices.analyser);
-    if (level > 0.02 || this.speaking) this.lastAudio = Date.now();
+    if (level > 0.02 || this.speaking) this.idle.audio();
     return level;
   }
   close() {

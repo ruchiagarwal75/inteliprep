@@ -18,6 +18,7 @@ export const voicePublicSchema = z.object({
   phaseIndex: z.number().int().min(0).max(4),
   voiceSeconds: z.number().int().nonnegative(),
   refundStatus: z.enum(["none", "early", "midcall"]),
+  mutedUntil: z.iso.datetime().nullable().optional(),
   transcript: z
     .object({
       count: z.number().int().nonnegative(),
@@ -74,6 +75,10 @@ export const voiceEndInput = z.strictObject({
   ]),
 });
 export type VoiceEndReason = z.infer<typeof voiceEndInput>["reason"];
+export const voiceActivityInput = z.strictObject({
+  audio: z.boolean().default(false),
+  muted: z.boolean().default(false),
+});
 export const voiceTranscriptionUsageSchema = z.strictObject({
   eventId: z.string().min(1).max(180),
   seconds: z.number().min(0).max(2100).optional(),

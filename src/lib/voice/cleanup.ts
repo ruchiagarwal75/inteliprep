@@ -18,7 +18,7 @@ export async function cleanupVoiceSessions() {
         call_id: string | null;
         reason: EndReason;
       }[]
-    >`select mock_id,user_id,call_id,case when not ${voiceEnabled()} then 'server_error' when connected_at is null and setup_at<=now()-interval '60 seconds' then 'connection_timeout' when setup_at<=now()-interval '34 minutes' then 'deadline' else 'idle' end as reason from interview_admin.voice_sessions where environment=${reportingEnvironment()} and (hangup_due or (voice_ended_at is null and (not ${voiceEnabled()} or (connected_at is null and setup_at<=now()-interval '60 seconds') or setup_at<=now()-interval '34 minutes' or last_audio_at<=now()-interval '2 minutes'))) order by setup_at limit 20`;
+    >`select mock_id,user_id,call_id,case when not ${voiceEnabled()} then 'server_error' when connected_at is null and setup_at<=now()-interval '60 seconds' then 'connection_timeout' when setup_at<=now()-interval '34 minutes' then 'deadline' else 'idle' end as reason from interview_admin.voice_sessions where environment=${reportingEnvironment()} and (hangup_due or (voice_ended_at is null and (not ${voiceEnabled()} or (connected_at is null and setup_at<=now()-interval '60 seconds') or setup_at<=now()-interval '34 minutes' or (case when muted_at is not null then muted_at<=now()-interval '5 minutes' or last_heartbeat_at<=now()-interval '2 minutes' else last_audio_at<=now()-interval '2 minutes' end)))) order by setup_at limit 20`;
   });
   const results = await Promise.allSettled(
     rows.map(async (row) => {

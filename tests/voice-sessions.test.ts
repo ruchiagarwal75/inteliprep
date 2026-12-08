@@ -7,7 +7,7 @@ import {
   it,
   vi,
 } from "vitest";
-import { readFile } from "node:fs/promises";
+import { applyVoiceMigrations } from "./fixtures/voice-migrations";
 import {
   startPlayPostgres,
   PLAY_TEST_USER as user,
@@ -59,12 +59,7 @@ async function grant(amount = 1) {
 }
 beforeAll(async () => {
   db = await startPlayPostgres();
-  await db.operator.unsafe(
-    await readFile(
-      "supabase/migrations/20261208045037_voice_credit_ledger.sql",
-      "utf8",
-    ),
-  );
+  await applyVoiceMigrations(db.operator);
 }, 30000);
 beforeEach(async () => {
   vi.stubEnv("VERCEL_ENV", "test");
@@ -368,4 +363,51 @@ it("appends a same-speaker revision immutably, deduplicates it and refuses rewri
       content: "Rewritten earlier answer",
     }),
   ).rejects.toMatchObject({ status: 409 });
+});
+it("keeps a muted call alive with heartbeats for five minutes and then applies idle cleanup", async () => {
+  await grant();
+  const id = crypto.randomUUID();
+  await begin(id);
+  await send(id, "connected");
+  await send(id, "activity", { muted: true, audio: false });
+  await db.operator`update interview_admin.voice_sessions set setup_at=now()-interval '6 minutes',muted_at=now()-interval '4 minutes',last_audio_at=now()-interval '4 minutes' where mock_id=${id}`;
+  const [before] =
+    await db.operator`select muted_at from interview_admin.voice_sessions where mock_id=${id}`;
+  const beat = await send(id, "activity", { muted: true, audio: false });
+  expect(beat.status).toBe(200);
+  const [after] =
+    await db.operator`select muted_at,last_heartbeat_at,last_audio_at from interview_admin.voice_sessions where mock_id=${id}`;
+  expect(after.muted_at).toEqual(before.muted_at);
+  expect(after.last_heartbeat_at.getTime()).toBeGreaterThan(
+    after.last_audio_at.getTime(),
+  );
+  await cleanup();
+  const [active] =
+    await db.operator`select voice_ended_at from interview_admin.voice_sessions where mock_id=${id}`;
+  expect(active.voice_ended_at).toBeNull();
+  await db.operator`update interview_admin.voice_sessions set muted_at=now()-interval '5 minutes' where mock_id=${id}`;
+  await cleanup();
+  const [ended] =
+    await db.operator`select end_reason,voice_ended_at from interview_admin.voice_sessions where mock_id=${id}`;
+  expect(ended.end_reason).toBe("idle");
+  expect(ended.voice_ended_at).not.toBeNull();
+});
+it("closes abandoned muted calls when heartbeats stop and restores idle grace on unmute", async () => {
+  await grant(2);
+  const id = crypto.randomUUID();
+  await begin(id);
+  await send(id, "connected");
+  await send(id, "activity", { muted: true });
+  await db.operator`update interview_admin.voice_sessions set last_audio_at=now()-interval '3 minutes' where mock_id=${id}`;
+  await send(id, "activity", { muted: false, audio: false });
+  const [unmuted] =
+    await db.operator`select muted_at,last_audio_at from interview_admin.voice_sessions where mock_id=${id}`;
+  expect(unmuted.muted_at).toBeNull();
+  expect(Date.now() - unmuted.last_audio_at.getTime()).toBeLessThan(1000);
+  await send(id, "activity", { muted: true });
+  await db.operator`update interview_admin.voice_sessions set last_heartbeat_at=now()-interval '130 seconds' where mock_id=${id}`;
+  await cleanup();
+  const [ended] =
+    await db.operator`select voice_ended_at from interview_admin.voice_sessions where mock_id=${id}`;
+  expect(ended.voice_ended_at).not.toBeNull();
 });

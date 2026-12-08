@@ -13,6 +13,10 @@ until the database and scheduled cleanup are ready. See the
    admin and Play schemas must already be installed. This migration creates
    three private tables and their permissions. It does not change course progress
    or backfill credits. The existing `npm run db:admin` script does not apply it.
+   Then apply [`20261208064021_voice_muted_grace.sql`](../supabase/migrations/20261208064021_voice_muted_grace.sql).
+   It adds server mute and heartbeat timestamps. If the base migration is already
+   installed, apply only this follow-up. No remote migration has been applied by
+   the agent.
 2. In OpenAI, create a separate voice project with its own budget and a server
    API key. Confirm access to `gpt-realtime-2.1`, transcription and the Realtime
    call setup and hangup endpoints. Review that project's data controls. The
@@ -96,7 +100,10 @@ steps make live OpenAI calls only when you deliberately start a real call.
    evidence. Type an answer and confirm it joins the same conversation.
 5. Mute during speech. Confirm microphone transmission and interviewer speech
    stop. Type while muted, then unmute. The queued answer must receive one
-   response. Draw with Excalidraw and use Space to pan.
+   response. Draw with Excalidraw and use Space to pan. Confirm the five-minute
+   mute countdown and regular heartbeats. Stay muted beyond two minutes and
+   confirm the call stays open; at five minutes it must idle-close. Heartbeats
+   must not restart that five-minute countdown. The interview timer keeps running.
 6. End while the last answer is being transcribed. Confirm finished turns and
    the final drawing survive the scorecard and a page reload. End before
    15 minutes to see an unscored result. After 15 minutes and meaningful answers
