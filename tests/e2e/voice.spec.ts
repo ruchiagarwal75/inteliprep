@@ -363,6 +363,23 @@ test("mocked call supports typing, mute, interruption, board saving and the exis
       ),
     )
     .toBe(responses + 1);
+  const responseCreates = await page.evaluate(() =>
+    window.voiceTest.commands.filter(
+      (command) => command.type === "response.create",
+    ),
+  );
+  expect(responseCreates[0]).toEqual({
+    type: "response.create",
+    response: {
+      instructions: expect.stringMatching(
+        /greet the candidate.*30 minute system design interview.*internal documents.*cites its sources.*each employee can access.*think out loud.*whiteboard.*clarify first.*under 20 seconds/,
+      ),
+    },
+  });
+  expect(responseCreates.slice(1)).toEqual([
+    { type: "response.create" },
+    { type: "response.create" },
+  ]);
   await page.evaluate(() => {
     window.voiceTest.emit({
       type: "conversation.item.created",

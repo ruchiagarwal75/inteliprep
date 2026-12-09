@@ -2,6 +2,10 @@ import type { VoiceDevices } from "./browser";
 import { micLevel } from "./browser";
 import { voiceStartResult, type VoiceEndReason } from "./protocol";
 import { VoiceIdleClock } from "./idle";
+
+const openingInstructions =
+  "For this response only, greet the candidate in one short sentence, say this is a 30 minute system design interview, then read the problem in plain words: design an AI assistant that answers employee questions from internal documents, cites its sources, and only shows information each employee can access. Invite them to think out loud and use the whiteboard. Ask what they would clarify first, then wait. Keep the whole opening to about 45 words and under 20 seconds of speech.";
+
 export class VoiceCall {
   private sink?: (event: unknown) => void;
   private buffered: unknown[] = [];
@@ -32,6 +36,7 @@ export class VoiceCall {
   private disposeTimer?: ReturnType<typeof setTimeout>;
   private pendingTyped = false;
   private responding = false;
+  private openingRequested = false;
   speaking = false;
   candidateSpeaking = false;
   constructor(
@@ -95,7 +100,7 @@ export class VoiceCall {
     devices.channel.onopen = () => {
       void this.post("connected", {})
         .then(() => {
-          if (!this.closed) this.send({ type: "response.create" });
+          if (!this.openingRequested) this.requestResponse();
         })
         .catch(() => this.emit({ type: "error" }));
     };
@@ -141,6 +146,15 @@ export class VoiceCall {
     if (this.devices.channel.readyState === "open" && !this.closed)
       this.devices.channel.send(JSON.stringify(value));
   }
+  private requestResponse() {
+    if (this.closed || this.devices.channel.readyState !== "open") return;
+    const first = !this.openingRequested;
+    this.openingRequested = true;
+    this.send({
+      type: "response.create",
+      ...(first ? { response: { instructions: openingInstructions } } : {}),
+    });
+  }
   async post(action: string, body: unknown) {
     const response = await this.request(
       `/api/voice/session/${this.mockId}/${action}`,
@@ -185,7 +199,7 @@ export class VoiceCall {
     });
     if (!value && this.pendingTyped && !this.candidateSpeaking) {
       this.pendingTyped = false;
-      this.send({ type: "response.create" });
+      this.requestResponse();
     }
   }
   text(id: string, content: string) {
@@ -200,8 +214,7 @@ export class VoiceCall {
         content: [{ type: "input_text", text: content }],
       },
     });
-    if (!this.muted && !this.candidateSpeaking)
-      this.send({ type: "response.create" });
+    if (!this.muted && !this.candidateSpeaking) this.requestResponse();
     else this.pendingTyped = true;
   }
   private cancelOutput() {
