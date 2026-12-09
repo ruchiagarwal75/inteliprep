@@ -32,7 +32,7 @@ describe("workload model settings", () => {
     "uses low reasoning and a bounded reasoning budget for %s",
     (operation) => {
       expect(modelSettings(operation)).toEqual({
-        model: "gpt-6.1-sol",
+        model: "gpt-6.2-sol",
         reasoning: { effort: "low" },
         max_output_tokens: 4_096,
       });
@@ -40,7 +40,7 @@ describe("workload model settings", () => {
   );
   it("uses low reasoning and a larger output budget for grading, without temperature", () => {
     expect(modelSettings("feedback")).toEqual({
-      model: "gpt-6.1-sol",
+      model: "gpt-6.2-sol",
       reasoning: { effort: "low" },
       max_output_tokens: 16_000,
     });
@@ -50,6 +50,18 @@ describe("workload model settings", () => {
     vi.stubEnv("OPENAI_SCORECARD_REASONING_EFFORT", " xhigh ");
     expect(modelSettings("reply").reasoning?.effort).toBe("medium");
     expect(modelSettings("feedback").reasoning?.effort).toBe("low");
+  });
+  it("reads interviewer and scorecard rollback overrides independently at runtime", () => {
+    vi.stubEnv("OPENAI_SCORECARD_MODEL", " gpt-6.1-sol ");
+    expect(modelSettings("reply").model).toBe("gpt-6.2-sol");
+    expect(modelSettings("feedback").model).toBe("gpt-6.1-sol");
+
+    vi.stubEnv("OPENAI_MODEL", "gpt-6.1-sol");
+    expect(modelSettings("reply").model).toBe("gpt-6.1-sol");
+    expect(modelSettings("feedback").model).toBe("gpt-6.1-sol");
+
+    vi.stubEnv("OPENAI_SCORECARD_MODEL", "");
+    expect(modelSettings("feedback").model).toBe("gpt-6.1-sol");
   });
   it("rejects unsupported effort without forwarding the value to the provider", () => {
     vi.stubEnv("OPENAI_INTERVIEW_REASONING_EFFORT", "none");

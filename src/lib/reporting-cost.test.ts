@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estimatedAiCost, tokenUsage } from "@/lib/reporting-cost";
+import { aiModelRate, estimatedAiCost, tokenUsage } from "@/lib/reporting-cost";
 describe("AI usage estimates", () => {
   it("prices Luna drill calls including cache writes without changing Mock rates", () => {
     expect(
@@ -21,15 +21,26 @@ describe("AI usage estimates", () => {
       }),
     ).toBeCloseTo(0.002335);
   });
-  it("prices Sol input, cache reads/writes and reasoning-inclusive output without double counting", () => {
-    const usage = tokenUsage({
-      input_tokens: 1000,
-      output_tokens: 300,
-      output_tokens_details: { reasoning_tokens: 200 },
-      input_tokens_details: { cached_tokens: 200, cache_write_tokens: 100 },
+  it("has the configured standard rates for GPT-6.2 Sol", () => {
+    expect(aiModelRate("gpt-6.2-sol")).toEqual({
+      input: 2,
+      cached: 0.1,
+      cacheWrite: 2.5,
+      output: 10,
     });
-    expect(estimatedAiCost("gpt-6.1-sol", usage)).toBeCloseTo(0.00467);
   });
+  it.each(["gpt-6.1-sol", "gpt-6.2-sol"])(
+    "prices %s input, cache reads/writes and reasoning-inclusive output without double counting",
+    (model) => {
+      const usage = tokenUsage({
+        input_tokens: 1000,
+        output_tokens: 300,
+        output_tokens_details: { reasoning_tokens: 200 },
+        input_tokens_details: { cached_tokens: 200, cache_write_tokens: 100 },
+      });
+      expect(estimatedAiCost(model, usage)).toBeCloseTo(0.00467, 8);
+    },
+  );
   it("rejects overlapping cached and written counts larger than total input", () => {
     expect(
       tokenUsage({

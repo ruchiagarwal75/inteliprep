@@ -218,6 +218,7 @@ Default standard USD/million rates for `gpt-6.1-terra` are input 1.00, cached in
 Default rates for `gpt-6.1-sol` are input 2.00, cached input
 0.10, cache writes 2.50, and output 10.00, including reported reasoning tokens
 in the output total. See [OpenAI's Sol model page](https://developers.openai.com/api/docs/models/gpt-6.1-sol).
+Reporting uses those same rates for `gpt-6.2-sol`.
 Cache-read and cache-write tokens are removed from ordinary input before pricing;
 they are not counted twice. The app uses standard service with default cache
 retention and bounded inputs below the long-context pricing threshold.

@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { isModernInterviewModel } from "@/lib/interview-model";
 import { interviewerModel } from "@/lib/openai-client";
 
 type ModelOperation = "reply" | "assessment" | "question_review" | "feedback";
@@ -17,7 +18,7 @@ export function modelSettings(operation: ModelOperation) {
   const model = grading
     ? process.env.OPENAI_SCORECARD_MODEL?.trim() || interviewerModel()
     : interviewerModel();
-  if (!/^gpt-6\.1-(?:sol|terra)(?:-|$)/u.test(model))
+  if (!isModernInterviewModel(model))
     return {
       model,
       max_output_tokens: legacyBudgets[operation],

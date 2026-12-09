@@ -98,9 +98,9 @@ verified branch/deployment history.
 | `NEXT_PUBLIC_SUPABASE_URL` | Public Supabase project origin for candidate sign-in |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Public `sb_publishable_...` client key; never a service-role/secret key |
 | `OPENAI_KEY` | Server model-provider key for this project |
-| `OPENAI_MODEL` | Optional; default is `gpt-6.1-sol` |
+| `OPENAI_MODEL` | Optional; default is `gpt-6.2-sol` |
 | `OPENAI_INTERVIEW_REASONING_EFFORT` | Sol interviewer, coverage and question review effort; default `low` |
-| `OPENAI_SCORECARD_MODEL` | Optional separate grading model; defaults to `OPENAI_MODEL` |
+| `OPENAI_SCORECARD_MODEL` | Optional separate grading model; falls back to the resolved interviewer model |
 | `OPENAI_SCORECARD_REASONING_EFFORT` | Sol grading effort; default and interactive maximum `low` |
 | `INTERVIEW_RESUME_SECRET` | Stable secret for browser resume tokens and rate-limit identities, at least 32 characters; generate with `openssl rand -hex 32` |
 | `UPSTASH_REDIS_REST_URL` | HTTPS Redis REST endpoint |

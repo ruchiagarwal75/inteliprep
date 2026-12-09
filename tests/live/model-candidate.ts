@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { zodTextFormat } from "openai/helpers/zod";
 import type { ChatMessage } from "@/lib/chat";
+import { isModernInterviewModel } from "@/lib/interview-model";
 import { observedModelRequest } from "@/lib/observed-model-request";
 import { modelSettings } from "@/lib/model-settings";
 import { metered } from "./model-meter";
@@ -40,7 +41,7 @@ export async function modelCandidate(input: {
       "reply",
       {
         ...settings,
-        ...(/^gpt-6\.1-(?:sol|terra)(?:-|$)/u.test(settings.model)
+        ...(isModernInterviewModel(settings.model)
           ? {
               reasoning: {
                 effort:

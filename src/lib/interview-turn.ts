@@ -40,6 +40,7 @@ import type { InterviewContext } from "@/lib/interview-instructions";
 import { pendingDiagramComponents } from "@/lib/pending-diagram-components";
 import { globalTopicCounts } from "@/lib/topic-memory";
 import { refreshSemanticTopicMemory } from "@/lib/semantic-topic-memory";
+import { isModernInterviewModel } from "@/lib/interview-model";
 import { modelSettings } from "@/lib/model-settings";
 import { withoutQuestions } from "@/lib/drawing-reply";
 import { stageTimeGate } from "@/lib/stage-clock";
@@ -93,9 +94,7 @@ export async function prepareInterviewTurn(
     request.resumeToken,
   );
   try {
-    const modern = /^gpt-6\.1-(?:sol|terra)(?:-|$)/u.test(
-      modelSettings("reply").model,
-    );
+    const modern = isModernInterviewModel(modelSettings("reply").model);
     const current = problem.phases[lease.state.phaseIndex];
     if (!current)
       throw new InterviewSessionError(

@@ -1,4 +1,5 @@
 import type { ResponseCreateParamsBase } from "openai/resources/responses/responses";
+import { isModernInterviewModel } from "@/lib/interview-model";
 import { boundedModelRequest } from "@/lib/model-request";
 type CachedRequest<T> = Omit<
   T,
@@ -13,10 +14,7 @@ type CachedRequest<T> = Omit<
 export function cacheableInterviewerRequest<
   const T extends ResponseCreateParamsBase,
 >(request: T): CachedRequest<T> {
-  if (
-    !/^gpt-6\.1-(?:sol|terra)(?:-|$)/u.test(request.model ?? "") ||
-    !request.instructions
-  )
+  if (!isModernInterviewModel(request.model) || !request.instructions)
     return request;
   const input =
     typeof request.input === "string"
