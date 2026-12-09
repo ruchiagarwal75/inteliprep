@@ -10,6 +10,8 @@ declare global {
     voiceTest: {
       commands: Record<string, unknown>[];
       emit: (event: unknown) => void;
+      speaker?: HTMLMediaElement;
+      playing: boolean;
       tracks: MediaStreamTrack[];
     };
   }
@@ -28,14 +30,20 @@ async function fakeDevices(
       const state: Window["voiceTest"] = {
         commands: [],
         emit: () => {},
+        playing: false,
         tracks: [],
       };
       Object.defineProperty(window, "voiceTest", { value: state });
       Object.defineProperty(HTMLMediaElement.prototype, "play", {
-        value: async () => {},
+        value: async function (this: HTMLMediaElement) {
+          state.speaker = this;
+          state.playing = true;
+        },
       });
       Object.defineProperty(HTMLMediaElement.prototype, "pause", {
-        value: () => {},
+        value: function (this: HTMLMediaElement) {
+          if (state.speaker === this) state.playing = false;
+        },
       });
       Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
         value: async () => {
@@ -319,6 +327,59 @@ test("mocked call supports typing, mute, interruption, board saving and the exis
       exact: true,
     }),
   ).toBeVisible();
+  await expect
+    .poll(() => turns.some((turn) => turn.role === "assistant"))
+    .toBe(true);
+  const commandsBeforeMute = await page.evaluate(() => {
+    window.voiceTest.emit({ type: "response.created" });
+    window.voiceTest.emit({
+      type: "conversation.item.created",
+      item: { id: "mute-reply", role: "assistant" },
+    });
+    window.voiceTest.emit({ type: "output_audio_buffer.started" });
+    window.voiceTest.emit({
+      type: "response.output_audio_transcript.done",
+      item_id: "mute-reply",
+      response_id: "mute-response",
+      transcript: "How would you enforce document permissions?",
+    });
+    return window.voiceTest.commands.length;
+  });
+  await expect(
+    page.getByText("Interviewer speaking", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Mute mic", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Unmute mic", exact: true }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() => ({
+      micEnabled: window.voiceTest.tracks.some((track) => track.enabled),
+      speakerMuted: window.voiceTest.speaker?.muted,
+      playing: window.voiceTest.playing,
+      commands: window.voiceTest.commands.length,
+    })),
+  ).toEqual({
+    micEnabled: false,
+    speakerMuted: false,
+    playing: true,
+    commands: commandsBeforeMute,
+  });
+  await page.evaluate(() => {
+    window.voiceTest.emit({ type: "response.done" });
+    window.voiceTest.emit({
+      type: "output_audio_buffer.stopped",
+      response_id: "mute-response",
+    });
+  });
+  await expect
+    .poll(() => turns.find((turn) => turn.segmentId === "mute-reply"))
+    .toMatchObject({
+      content: expect.stringContaining(
+        "How would you enforce document permissions?",
+      ),
+      interrupted: false,
+    });
   await page
     .getByLabel("Type an answer")
     .fill("I would filter documents using the employee permissions.");
@@ -328,41 +389,16 @@ test("mocked call supports typing, mute, interruption, board saving and the exis
       turns.some((turn) => turn.role === "user" && turn.typed === true),
     )
     .toBe(true);
-  await page.getByRole("button", { name: "Mute", exact: true }).click();
+  await expect(
+    page.getByText("How would you test permission changes?", { exact: true }),
+  ).toBeVisible();
+  expect(await page.evaluate(() => window.voiceTest.playing)).toBe(true);
+  await page.getByRole("button", { name: "Unmute mic", exact: true }).click();
   expect(
     await page.evaluate(() =>
-      window.voiceTest.tracks.every((track) => !track.enabled),
+      window.voiceTest.tracks.every((track) => track.enabled),
     ),
   ).toBe(true);
-  const responses = await page.evaluate(
-    () =>
-      window.voiceTest.commands.filter(
-        (command) => command.type === "response.create",
-      ).length,
-  );
-  await page
-    .getByLabel("Type an answer")
-    .fill("I would test stale access after a revoke.");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
-  expect(
-    await page.evaluate(
-      () =>
-        window.voiceTest.commands.filter(
-          (command) => command.type === "response.create",
-        ).length,
-    ),
-  ).toBe(responses);
-  await page.getByRole("button", { name: "Unmute", exact: true }).click();
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () =>
-          window.voiceTest.commands.filter(
-            (command) => command.type === "response.create",
-          ).length,
-      ),
-    )
-    .toBe(responses + 1);
   const responseCreates = await page.evaluate(() =>
     window.voiceTest.commands.filter(
       (command) => command.type === "response.create",
@@ -376,10 +412,7 @@ test("mocked call supports typing, mute, interruption, board saving and the exis
       ),
     },
   });
-  expect(responseCreates.slice(1)).toEqual([
-    { type: "response.create" },
-    { type: "response.create" },
-  ]);
+  expect(responseCreates.slice(1)).toEqual([{ type: "response.create" }]);
   await page.evaluate(() => {
     window.voiceTest.emit({
       type: "conversation.item.created",
@@ -467,6 +500,80 @@ test("mocked call supports typing, mute, interruption, board saving and the exis
   ).toBeVisible();
   expect((await savedVoice(page)).whiteboard).toEqual(endedBoard);
   await page.screenshot({ path: "artifacts/voice-a/scorecard.png" });
+});
+test("typed answers during speech get a reply when the provider does not start one", async ({
+  page,
+  context,
+}) => {
+  await signIn(context, "voiceQa");
+  await fakeDevices(page);
+  await mockCall(page);
+  await page.clock.install();
+  await page.goto("/interview/voice");
+  await page
+    .getByRole("button", { name: "Check microphone and connection" })
+    .click();
+  await page.getByRole("button", { name: "Play test sound" }).click();
+  await page
+    .getByRole("button", {
+      name: "Start voice interview (1 credit)",
+      exact: true,
+    })
+    .click();
+  await expect(
+    page.getByText("What would you clarify before starting your design?", {
+      exact: true,
+    }),
+  ).toBeVisible();
+
+  const responseRequests = () =>
+    page.evaluate(
+      () =>
+        window.voiceTest.commands.filter(
+          (command) => command.type === "response.create",
+        ).length,
+    );
+  const typedItems = () =>
+    page.evaluate(
+      () =>
+        window.voiceTest.commands.filter(
+          (command) => command.type === "conversation.item.create",
+        ).length,
+    );
+  await page.evaluate(() =>
+    window.voiceTest.emit({ type: "input_audio_buffer.speech_started" }),
+  );
+  await page
+    .getByLabel("Type an answer")
+    .fill("I would preserve access controls.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect.poll(typedItems).toBe(1);
+  await page.clock.fastForward(1600);
+  expect(await responseRequests()).toBe(1);
+
+  await page.evaluate(() =>
+    window.voiceTest.emit({ type: "input_audio_buffer.speech_stopped" }),
+  );
+  await page.clock.fastForward(1500);
+  await expect(
+    page.getByText("How would you test permission changes?", { exact: true }),
+  ).toBeVisible();
+  expect(await responseRequests()).toBe(2);
+
+  await page.evaluate(() =>
+    window.voiceTest.emit({ type: "input_audio_buffer.speech_started" }),
+  );
+  await page
+    .getByLabel("Type an answer")
+    .fill("I would verify access revocation.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect.poll(typedItems).toBe(2);
+  await page.evaluate(() => {
+    window.voiceTest.emit({ type: "input_audio_buffer.speech_stopped" });
+    window.voiceTest.emit({ type: "response.created" });
+  });
+  await page.clock.fastForward(1600);
+  expect(await responseRequests()).toBe(2);
 });
 async function savedVoice(page: import("@playwright/test").Page) {
   const value: unknown = await page.evaluate(async () => {
@@ -578,9 +685,9 @@ test("muted drawing time has a five-minute countdown and sends heartbeats before
     })
     .click();
   await expect(
-    page.getByRole("button", { name: "Mute", exact: true }),
+    page.getByRole("button", { name: "Mute mic", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Mute", exact: true }).click();
+  await page.getByRole("button", { name: "Mute mic", exact: true }).click();
   await expect(page.getByText(/Muted\. Unmute within 05:00/)).toBeVisible();
   await page.clock.fastForward(120000);
   await expect(page.getByText(/Muted\. Unmute within 03:00/)).toBeVisible();

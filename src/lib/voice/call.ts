@@ -5,6 +5,7 @@ import { VoiceIdleClock } from "./idle";
 
 const openingInstructions =
   "For this response only, greet the candidate in one short sentence, say this is a 30 minute system design interview, then read the problem in plain words: design an AI assistant that answers employee questions from internal documents, cites its sources, and only shows information each employee can access. Invite them to think out loud and use the whiteboard. Ask what they would clarify first, then wait. Keep the whole opening to about 45 words and under 20 seconds of speech.";
+const typedReplyWaitMs = 1500;
 
 export class VoiceCall {
   private sink?: (event: unknown) => void;
@@ -33,12 +34,14 @@ export class VoiceCall {
       );
   }
   private closed = false;
+  private finishing = false;
   private disposeTimer?: ReturnType<typeof setTimeout>;
   private pendingTyped = false;
+  private typedReplyTimer?: ReturnType<typeof setTimeout>;
   private responding = false;
   private openingRequested = false;
   speaking = false;
-  candidateSpeaking = false;
+  private candidateSpeaking = false;
   constructor(
     readonly devices: VoiceDevices,
     private request: typeof fetch,
@@ -47,7 +50,7 @@ export class VoiceCall {
     devices.peer.ontrack = (event) => {
       devices.speaker.srcObject =
         event.streams[0] ?? new MediaStream([event.track]);
-      void devices.speaker.play().catch(() => this.emit({ type: "error" }));
+      this.resumeAudio();
     };
     devices.channel.onmessage = (event) => {
       try {
@@ -55,15 +58,15 @@ export class VoiceCall {
         if (value && typeof value === "object" && "type" in value) {
           if (value.type === "response.created") {
             this.responding = true;
-            this.pendingTyped = false;
+            if (!this.candidateSpeaking) {
+              this.pendingTyped = false;
+              clearTimeout(this.typedReplyTimer);
+            }
           }
           if (value.type === "response.done") this.responding = false;
           if (value.type === "output_audio_buffer.started") {
             this.speaking = true;
-            if (!this.muted && !this.candidateSpeaking)
-              void devices.speaker
-                .play()
-                .catch(() => this.emit({ type: "error" }));
+            this.resumeAudio();
           }
           if (
             value.type === "output_audio_buffer.stopped" ||
@@ -72,15 +75,21 @@ export class VoiceCall {
             this.speaking = false;
           if (value.type === "input_audio_buffer.speech_started") {
             this.candidateSpeaking = true;
+            clearTimeout(this.typedReplyTimer);
             this.speaking = false;
             devices.speaker.pause();
           }
           if (value.type === "input_audio_buffer.speech_stopped") {
             this.candidateSpeaking = false;
-            if (!this.muted)
-              void devices.speaker
-                .play()
-                .catch(() => this.emit({ type: "error" }));
+            this.resumeAudio();
+            if (this.pendingTyped && !this.finishing) {
+              // Speech can already trigger a reply for the same conversation.
+              clearTimeout(this.typedReplyTimer);
+              this.typedReplyTimer = setTimeout(
+                () => this.requestResponse(),
+                typedReplyWaitMs,
+              );
+            }
           }
         }
         this.emit(value);
@@ -104,6 +113,10 @@ export class VoiceCall {
         })
         .catch(() => this.emit({ type: "error" }));
     };
+  }
+  private resumeAudio() {
+    if (this.closed || this.finishing || this.candidateSpeaking) return;
+    void this.devices.speaker.play().catch(() => this.emit({ type: "error" }));
   }
   private emit(event: unknown) {
     if (this.sink) this.sink(event);
@@ -142,12 +155,19 @@ export class VoiceCall {
       sdp: answer,
     });
   }
-  send(value: unknown) {
+  private send(value: unknown) {
     if (this.devices.channel.readyState === "open" && !this.closed)
       this.devices.channel.send(JSON.stringify(value));
   }
   private requestResponse() {
-    if (this.closed || this.devices.channel.readyState !== "open") return;
+    if (
+      this.closed ||
+      this.finishing ||
+      this.devices.channel.readyState !== "open"
+    )
+      return;
+    clearTimeout(this.typedReplyTimer);
+    if (!this.candidateSpeaking) this.pendingTyped = false;
     const first = !this.openingRequested;
     this.openingRequested = true;
     this.send({
@@ -176,11 +196,15 @@ export class VoiceCall {
     this.idle.mute(value);
     for (const track of this.devices.stream.getAudioTracks())
       track.enabled = !value;
-    this.devices.speaker.muted = value;
-    if (value) {
-      this.cancelOutput();
-      this.speaking = false;
-    }
+  }
+  finishInput() {
+    if (this.closed) return;
+    this.finishing = true;
+    clearTimeout(this.typedReplyTimer);
+    this.mute(true);
+    this.devices.speaker.pause();
+    this.cancelOutput();
+    this.speaking = false;
     this.send({
       type: "session.update",
       session: {
@@ -190,17 +214,15 @@ export class VoiceCall {
             turn_detection: {
               type: "semantic_vad",
               eagerness: "low",
-              create_response: !value,
+              create_response: false,
               interrupt_response: true,
             },
           },
         },
       },
     });
-    if (!value && this.pendingTyped && !this.candidateSpeaking) {
-      this.pendingTyped = false;
-      this.requestResponse();
-    }
+    if (this.candidateSpeaking)
+      this.send({ type: "input_audio_buffer.commit" });
   }
   text(id: string, content: string) {
     this.devices.speaker.pause();
@@ -214,8 +236,8 @@ export class VoiceCall {
         content: [{ type: "input_text", text: content }],
       },
     });
-    if (!this.muted && !this.candidateSpeaking) this.requestResponse();
-    else this.pendingTyped = true;
+    if (this.candidateSpeaking) this.pendingTyped = true;
+    else this.requestResponse();
   }
   private cancelOutput() {
     if (this.responding) this.send({ type: "response.cancel" });
@@ -244,6 +266,7 @@ export class VoiceCall {
     if (this.closed) return;
     this.closed = true;
     clearTimeout(this.disposeTimer);
+    clearTimeout(this.typedReplyTimer);
     this.devices.close();
   }
   async end(reason: VoiceEndReason) {

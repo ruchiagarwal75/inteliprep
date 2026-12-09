@@ -100,10 +100,10 @@ steps make live OpenAI calls only when you deliberately start a real call.
 4. Use headphones and speak naturally through pauses. Talk over the interviewer.
    Playback must stop, and unheard interrupted words must not enter graded
    evidence. Type an answer and confirm it joins the same conversation.
-5. Mute during speech. Confirm microphone transmission and interviewer speech
-   stop. Type while muted, then unmute. The queued answer must receive one
-   response. Draw with Excalidraw and use Space to pan. Confirm the five-minute
-   mute countdown and regular heartbeats. Stay muted beyond two minutes and
+5. Select **Mute mic** during an interviewer reply. Confirm the microphone
+   turns off and the reply finishes. Type while muted and confirm you hear a
+   reply before selecting **Unmute mic**. Draw with Excalidraw and use Space to pan.
+   Confirm the five-minute mute countdown and regular heartbeats. Stay muted beyond two minutes and
    confirm the call stays open; at five minutes it must idle-close. Heartbeats
    must not restart that five-minute countdown. The interview timer keeps running.
 6. End while the last answer is being transcribed. Confirm finished turns and

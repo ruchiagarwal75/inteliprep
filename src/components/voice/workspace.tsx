@@ -293,9 +293,7 @@ export function VoiceWorkspace({
       setMuted(true);
       try {
         for (const turn of recorder.interrupt()) record(turn);
-        call?.mute(true);
-        if (call?.candidateSpeaking)
-          call.send({ type: "input_audio_buffer.commit" });
+        call?.finishInput();
         // ASR finishes asynchronously. Keep the data channel open briefly after
         // muting, before the server hangs up, so the final answer can be saved.
         const drainUntil = Date.now() + 10000;
@@ -599,7 +597,6 @@ export function VoiceWorkspace({
               aria-pressed={muted}
               onClick={() => {
                 const next = !muted;
-                for (const turn of recorder.interrupt()) record(turn);
                 call?.mute(next);
                 setMuted(next);
                 setMuteRemaining(call?.muteRemainingSeconds() ?? 300);
@@ -610,7 +607,7 @@ export function VoiceWorkspace({
                 );
               }}
             >
-              {muted ? "Unmute" : "Mute"}
+              {muted ? "Unmute mic" : "Mute mic"}
             </button>
             <button
               className="practice-primary"
