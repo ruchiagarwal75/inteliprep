@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
+import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
 import { VOICE_PRIVACY_COPY } from "@/lib/voice/copy";
 import {
   checkVoiceDevices,
@@ -88,7 +89,10 @@ export function VoicePreflight({
   return (
     <section className="paper-card mx-auto max-w-2xl space-y-4 p-6">
       <h1>Check your voice setup</h1>
-      <p>Enterprise RAG · Mid level · 30 minutes</p>
+      <p>
+        Enterprise RAG · Mid level ·{" "}
+        {INTERVIEW_LEVEL_CONFIG.mid.durationMinutes} minutes
+      </p>
       <p>
         Voice credits: {balance}. These checks are free and do not start the
         interview.

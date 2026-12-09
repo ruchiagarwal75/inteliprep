@@ -19,7 +19,7 @@ import {
   type CandidateQuality,
 } from "./model-candidate";
 
-/** Real adaptive candidates and application calls; only the 45-minute clock is simulated. */
+/** Real adaptive candidates and application calls; only the interview clock is simulated. */
 export async function runFullGenaiInterview(
   problemId: string,
   quality: CandidateQuality = "strong",
@@ -43,7 +43,7 @@ export async function runFullGenaiInterview(
   vi.setSystemTime(epoch);
   try {
     return await withCandidateIdentity(randomUUID(), async () => {
-      const started = createInterviewStart(problem, "senior", 45);
+      const started = createInterviewStart(problem, "senior");
       let checkpoint = started.resumeToken;
       const visited = new Set([0]);
       for (const row of fullInterviewScript()) {
@@ -62,7 +62,7 @@ export async function runFullGenaiInterview(
             label,
             task:
               row.task +
-              (row.minute === 32
+              (row.minute === 21
                 ? " Your own revision note: " + revisionNote
                 : ""),
           });
@@ -129,7 +129,7 @@ export async function runFullGenaiInterview(
           ),
         );
         if (
-          row.minute >= 37 &&
+          row.minute >= 26 &&
           !/[?？]/u.test(completed.reply) &&
           /\bend (?:the |your |this )?interview\b/iu.test(completed.reply)
         )

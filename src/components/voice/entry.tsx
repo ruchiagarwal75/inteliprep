@@ -1,4 +1,5 @@
 "use client";
+import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
 import { useSyncExternalStore } from "react";
 import { voiceBrowserReady, VOICE_BROWSER_MESSAGE } from "@/lib/voice/browser";
 export function VoiceEntry({ balance }: { balance: number }) {
@@ -15,7 +16,8 @@ export function VoiceEntry({ balance }: { balance: number }) {
       {supported ? (
         // eslint-disable-next-line @next/next/no-html-link-for-pages -- Microphone policy is set on document navigation.
         <a className="practice-primary" href="/interview/voice">
-          Start 30 min voice interview (1 credit)
+          Start {INTERVIEW_LEVEL_CONFIG.mid.durationMinutes} min voice interview
+          (1 credit)
         </a>
       ) : (
         <p>{VOICE_BROWSER_MESSAGE}</p>

@@ -26,7 +26,9 @@ import {
 import { chatMessageSchema } from "@/lib/chat";
 import { MAX_TRANSCRIPT_BYTES } from "@/lib/interview-transcript";
 import { inferCandidateAction } from "@/lib/candidate-actions";
-import { nextVoicePhase, VOICE_LEVEL_CONFIG } from "./pacing";
+import { nextVoicePhase } from "./pacing";
+import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
+import { interviewDurationSchema } from "@/lib/interview-timer";
 import {
   latestVoiceTurns,
   voiceTranscriptStatus,
@@ -45,7 +47,7 @@ const rowSchema = z.object({
   call_id: z.string().nullable(),
   refund_status: voicePublicSchema.shape.refundStatus,
   total_voice_seconds: z.number(),
-  duration_minutes: z.number().int().positive(),
+  duration_minutes: interviewDurationSchema,
   frozen_evidence: z.unknown(),
   scorecard: z.unknown(),
   text_interview: z.unknown(),
@@ -116,7 +118,7 @@ export async function startVoiceSession(
         "Another voice call is already open for this account.",
         409,
       );
-    await sql`insert into interview_admin.voice_sessions(mock_id,user_id,environment,duration_minutes) values(${id},${userId},${reportingEnvironment()},${VOICE_LEVEL_CONFIG.mid.durationMinutes})`;
+    await sql`insert into interview_admin.voice_sessions(mock_id,user_id,environment,duration_minutes) values(${id},${userId},${reportingEnvironment()},${INTERVIEW_LEVEL_CONFIG.mid.durationMinutes})`;
     await takeVoiceCredit(sql, userId, id);
   });
   let call: Awaited<ReturnType<typeof createVoiceCall>> | undefined;
@@ -194,7 +196,7 @@ export async function stopVoiceSession(
             : reason === "setup_error" || reason === "connection_timeout"
               ? "ended"
               : "ending";
-      await sql`update interview_admin.voice_sessions set voice_ended_at=now(),ended_at=case when ${nextState}='text' then null else least(now(),setup_at+interval '30 minutes') end,end_reason=${reason},state=${nextState},total_voice_seconds=greatest(0,floor(extract(epoch from now()-setup_at)))::int,refund_status=${early && !reviewRequired ? "early" : "none"},refund_review_required=${reviewRequired},hangup_due=(call_id is not null) where mock_id=${id}`;
+      await sql`update interview_admin.voice_sessions set voice_ended_at=now(),ended_at=case when ${nextState}='text' then null else least(now(),setup_at+duration_minutes*interval '1 minute') end,end_reason=${reason},state=${nextState},total_voice_seconds=greatest(0,floor(extract(epoch from now()-setup_at)))::int,refund_status=${early && !reviewRequired ? "early" : "none"},refund_review_required=${reviewRequired},hangup_due=(call_id is not null) where mock_id=${id}`;
     }
     if (hungUp)
       await sql`update interview_admin.voice_sessions set hangup_at=coalesce(hangup_at,now()),hangup_due=false where mock_id=${id}`;
@@ -325,6 +327,7 @@ export async function saveVoiceTurn(
           phaseIndex: session.phase_index,
           enteredAt: session.phase_entered_at.getTime(),
           startedAt: session.setup_at.getTime(),
+          durationMinutes: session.duration_minutes,
         },
         action === "review" || (session.phase_index === 0 && action === "draw"),
       );

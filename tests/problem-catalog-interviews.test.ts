@@ -124,11 +124,13 @@ describe("new catalog interview wiring with scripted provider responses", () => 
       const selection = { problemId: example.problemId, level: example.level };
       const problem = getProblem(selection.problemId);
       if (!problem) throw new Error("Missing problem");
-      const startResponse = await startInterview(
-        request({ ...selection, durationMinutes: 1 }),
-      );
+      const startResponse = await startInterview(request(selection));
       expect(startResponse.status).toBe(200);
       const started = interviewStartSchema.parse(await startResponse.json());
+      if (!started.timing) throw Error("Missing interview timing");
+      const epoch = Date.parse(started.timing.startedAt);
+      const atMinute = (minutes: number) =>
+        vi.setSystemTime(epoch + minutes * 60_000);
       const messages: ChatMessage[] = [started.openingMessage];
       const scene = reviewScene(example);
       let drawing = false;
@@ -152,6 +154,7 @@ describe("new catalog interview wiring with scripted provider responses", () => 
           messages.push({ role: "assistant", content });
         return { phase, content };
       };
+      atMinute(4);
       const goals = await send({ content: example.goalsQuestion });
       const guaranteesAlreadySupplied = problem.openingCriteria.includes(2);
       expect(goals.phase?.position).toBe(guaranteesAlreadySupplied ? 2 : 1);
@@ -180,6 +183,7 @@ describe("new catalog interview wiring with scripted provider responses", () => 
         ).phase?.position,
       ).toBe(2);
       expect(mocks.create).not.toHaveBeenCalled();
+      atMinute(10);
       expect(
         (
           await send({
@@ -193,6 +197,7 @@ describe("new catalog interview wiring with scripted provider responses", () => 
         [4, example.coreExplanation],
         [5, example.validationExplanation],
       ] as const) {
+        atMinute(position === 4 ? 17 : 22);
         const messageIndex = messages.length;
         mocks.create.mockResolvedValueOnce({
           status: "completed",
@@ -244,11 +249,6 @@ describe("new catalog interview wiring with scripted provider responses", () => 
         messages,
         scene,
       };
-      // This fixture exercises grading, so it must meet the real time gate too.
-      vi.setSystemTime(
-        Date.parse(started.timing?.startedAt ?? new Date().toISOString()) +
-          30000,
-      );
       const response = await endInterview(request(ending));
       expect(response.status).toBe(200);
       const result = interviewEndResponseSchema.parse(await response.json());

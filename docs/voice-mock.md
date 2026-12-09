@@ -29,29 +29,27 @@ Supabase Auth supplies anonymous and Google account IDs. Candidate routes requir
 a signed-in, invited account. Admin authorization revalidates the Auth user
 against `ADMIN_USER_ID`. Play uses `practice_game` tables for course progress,
 points and mock access. A free RAG boss requires Topic 9 and records one Mid,
-45-minute attempt in `boss_attempts` and `mock_access`. Voice bypasses that
+30-minute attempt in `boss_attempts` and `mock_access`. Voice bypasses that
 entitlement path and never calls the game start or completion hooks. A signed
 server session `mode: "voice"` also suppresses game rewards after text fallback.
 
 The existing Resend sender and account-email outbox already handle access
 approval and onboarding emails. Phase A adds no sender or email alerts.
 
-The text clock has flexible ranges rather than five fixed allocations:
+New text and voice interviews share these adaptive timing targets.
 
-| Stage | Current 45-minute text gate | Approved voice target | Voice min/max |
-| --- | --- | --- | --- |
-| Clarify | 3 to 8 minutes | 4:00 | 4:00 to 5:00 |
-| Draw and explain | Candidate-controlled | 6:00 | 4:00 to 8:00 |
-| Core design | 8 to 15 minutes | 9:20 | 7:00 to 11:40 |
-| Scaling and reliability | Existing clock enters wrap-up by remaining time | 6:40 | 5:00 to 8:20 |
-| Tradeoffs and wrap-up | Last 8 minutes | 4:00 | 4:00, then deadline |
+| Stage | Target | Min/max |
+| --- | --- | --- |
+| Clarify | 4:00 | 4:00 to 5:00 |
+| Draw and explain | 6:00 | 4:00 to 8:00 |
+| Core design | 9:20 | 7:00 to 11:40 |
+| Scaling and reliability | 6:40 | 5:00 to 8:20 |
+| Tradeoffs and wrap-up | 4:00 | 4:00, then deadline |
 
-The existing scaling range is declared as 6 to 12 minutes, but the text clock
-does not force an advance from that stage before wrap-up. Text behavior is
-unchanged. Voice targets total 30 minutes. Every voice minimum is at least four
-minutes. Gates apply between finished candidate turns. Only the overall
-30-minute candidate-work deadline is hard. The last five minutes of the
-35-minute voice allowance are for shutdown and finalization.
+The gates apply between finished candidate turns. The candidate-work deadline is
+30 minutes at every level. Scoring requires 15 minutes and evidence from two
+stages. The last five minutes of the 35-minute voice allowance are for shutdown
+and finalization.
 
 ## OpenAI documentation findings
 

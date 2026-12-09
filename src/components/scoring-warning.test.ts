@@ -5,14 +5,14 @@ import { EndInterviewConfirmation } from "@/components/end-interview-confirmatio
 import { InterviewTimer } from "@/components/interview-timer";
 it.each([
   {
-    durationMinutes: 45 as const,
-    remainingSeconds: 2400,
+    durationMinutes: 30 as const,
+    remainingSeconds: 1500,
     threshold: "15 minutes",
   },
   {
     durationMinutes: 60 as const,
     remainingSeconds: 3300,
-    threshold: "20 minutes",
+    threshold: "15 minutes",
   },
 ])(
   "warns at five minutes using the scorer's threshold: $durationMinutes",

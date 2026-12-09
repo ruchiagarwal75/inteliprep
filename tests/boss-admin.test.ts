@@ -79,7 +79,7 @@ it("resetting an active free attempt makes the boss ready but keeps the old sess
     request("/api/interview/start", {
       problemId: "enterprise-rag-assistant",
       level: "mid",
-      durationMinutes: 45,
+      durationMinutes: 30,
       launch: "rag_boss",
       requestId: crypto.randomUUID(),
     }),

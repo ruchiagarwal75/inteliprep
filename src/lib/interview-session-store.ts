@@ -17,6 +17,10 @@ import {
 } from "@/lib/interview-timer";
 
 import type { InterviewMode } from "./interview-mode";
+import {
+  INTERVIEW_LEVEL_CONFIG,
+  LEGACY_UNTIMED_INTERVIEW_MINUTES,
+} from "@/lib/interview-duration";
 export type Session = InterviewSelection & {
   id: string;
   ownerUserId?: string;
@@ -86,7 +90,8 @@ export function insertSession(
 
 export function createInterviewSession(
   selection: InterviewSelection,
-  durationMinutes: InterviewDuration = 45,
+  durationMinutes: InterviewDuration = INTERVIEW_LEVEL_CONFIG[selection.level]
+    .durationMinutes,
 ): string {
   const id = randomUUID();
   insertSession({
@@ -193,7 +198,9 @@ export function lockSession(
       true,
     );
   // Older browser saves get a timer once, when they first reconnect.
-  const timing = (session.timing ??= createInterviewTiming());
+  const timing = (session.timing ??= createInterviewTiming(
+    LEGACY_UNTIMED_INTERVIEW_MINUTES,
+  ));
   if (!allowEnded && remainingInterviewSeconds(timing, Date.now()) === 0)
     throw new InterviewSessionError(
       "Time is up. End this interview to generate your scorecard.",

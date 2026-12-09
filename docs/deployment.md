@@ -38,10 +38,10 @@ interview; revocation blocks new starts without affecting saved interviews.
 See [mock beta requests](mock-beta-access.md) for storage and metric definitions.
 
 Free users keep the RAG boss rule: pass Topic 9, then use one free Mid-level,
-45-minute attempt. The same boss action is available from Mock and the RAG path;
+30-minute attempt. The same boss action is available from Mock and the RAG path;
 both share the server-owned unlock and attempt record. Pro users can choose the
-RAG level and duration in the brief. An approved separate trial also uses the
-existing level and duration choices. It never consumes the earned boss attempt.
+RAG level in the brief. An approved separate trial also uses the configured
+30-minute duration for its level. It never consumes the earned boss attempt.
 
 Before releasing this feature, apply
 `supabase/migrations/20261115081547_play_mock_beta_access.sql` with the operator
@@ -271,7 +271,7 @@ health check needs authorized access without removing deployment protection.
    explicitly revoked accounts are blocked. Check Vercel protection separately on Preview.
 2. Open `/api/health`: expect 200 with `status: "ok"`. Detailed configuration and
    shared-store checks stay in server logs. Provider billing/model access is separate.
-3. With a separate Pro/admin QA account, start a 45-minute scaling interview, ask a clarification, draw and explain,
+3. With a separate Pro/admin QA account, start a 30-minute scaling interview, ask a clarification, draw and explain,
    then refresh. Confirm draft, board, transcript and countdown survive.
 4. Redeploy the same branch and reopen the same browser session. Confirm the server
    resumes progress without restarting its timer.

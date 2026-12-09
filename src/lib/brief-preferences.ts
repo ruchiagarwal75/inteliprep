@@ -1,3 +1,4 @@
+import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
 import {
   nextProblemInTrack,
   parseProblemTrack,
@@ -52,5 +53,9 @@ export function briefDefaults(
   const level = parsed.success
     ? parsed.data
     : (latest?.interview.level ?? summary?.level ?? "mid");
-  return { problemId, level, durationMinutes: 45 as const };
+  return {
+    problemId,
+    level,
+    durationMinutes: INTERVIEW_LEVEL_CONFIG[level].durationMinutes,
+  };
 }

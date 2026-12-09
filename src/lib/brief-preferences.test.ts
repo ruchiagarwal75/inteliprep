@@ -29,7 +29,7 @@ it("uses the previous level and the stored scorecard suggestion", () => {
   ).toMatchObject({
     problemId: "rate-limiter",
     level: "senior",
-    durationMinutes: 45,
+    durationMinutes: 30,
   });
   expect(
     briefDefaults(

@@ -7,6 +7,7 @@ import { VoiceWorkspace } from "./workspace";
 import { VoiceCall } from "@/lib/voice/call";
 import type { VoiceDevices } from "@/lib/voice/browser";
 import { VOICE_PROBLEM } from "@/lib/voice/protocol";
+import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
 import { voicePhaseTitle } from "@/lib/voice/pacing";
 export function VoiceLauncher({
   balance,
@@ -33,11 +34,12 @@ export function VoiceLauncher({
           sessionId: result.mockId,
           problemId: VOICE_PROBLEM,
           level: "mid",
+          mode: "voice",
           track: "genai",
           timing: {
             startedAt: result.startedAt,
             deadlineAt: result.deadlineAt,
-            durationMinutes: 30,
+            durationMinutes: INTERVIEW_LEVEL_CONFIG.mid.durationMinutes,
           },
           serverTime: result.serverTime,
           phase: {

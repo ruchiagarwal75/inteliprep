@@ -23,10 +23,7 @@ export function InterviewTimer({
 }) {
   const gate =
     durationMinutes !== undefined
-      ? scoringEligibility(
-          durationMinutes,
-          durationMinutes * 60 - remainingSeconds,
-        )
+      ? scoringEligibility(durationMinutes * 60 - remainingSeconds)
       : undefined;
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -40,7 +37,7 @@ export function InterviewTimer({
       </span>
       {!ended && gate && !gate.timeReady && (
         <span className="interview-scoring-note w-full text-xs text-[var(--ink-muted)]">
-          Scores need at least {scoringMinimumInWords(durationMinutes ?? 45)}.{" "}
+          Scores need at least {scoringMinimumInWords()}.{" "}
           {DESIGN_EXPLANATION_RULE}
         </span>
       )}

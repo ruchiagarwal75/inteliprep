@@ -8,7 +8,10 @@ import {
   type InterviewStart,
   type ProblemSummary,
 } from "@/lib/interview-selection";
-import { interviewDurationSchema } from "@/lib/interview-timer";
+import {
+  INTERVIEW_LEVEL_CONFIG,
+  LEGACY_UNTIMED_INTERVIEW_MINUTES,
+} from "@/lib/interview-duration";
 import { InterviewDurationPicker } from "@/components/interview-duration-picker";
 import type { InterviewChoice } from "@/components/use-interview-starter";
 
@@ -56,7 +59,8 @@ export function InterviewSetup({
             </h1>
             <p className="text-muted text-xs">
               {INTERVIEW_LEVEL_LABELS[interview.level]} ·{" "}
-              {interview.timing?.durationMinutes ?? 45}{" "}
+              {interview.timing?.durationMinutes ??
+                LEGACY_UNTIMED_INTERVIEW_MINUTES}{" "}
               {interview.timing?.durationMinutes === 1 ? "minute" : "minutes"} ·{" "}
               {hasEnded ? "Ended" : "In progress"}
             </p>
@@ -76,7 +80,9 @@ export function InterviewSetup({
               onClick={onNew}
               className="bg-brand text-brand-foreground disabled:bg-accent-soft disabled:text-foreground rounded px-3 py-1.5 text-xs disabled:opacity-100"
             >
-              {isStarting ? "Starting…" : "New 45-minute interview"}
+              {isStarting
+                ? "Starting…"
+                : `New ${INTERVIEW_LEVEL_CONFIG[interview.level].durationMinutes}-minute interview`}
             </button>
           </div>
         </div>
@@ -130,12 +136,17 @@ export function InterviewSetup({
               id="interview-level"
               value={choice.level}
               disabled={disabled || isStarting}
-              onChange={(event) =>
+              onChange={(event) => {
+                const level = interviewLevelSchema.parse(event.target.value);
                 onChoice({
                   ...choice,
-                  level: interviewLevelSchema.parse(event.target.value),
-                })
-              }
+                  level,
+                  durationMinutes:
+                    choice.durationMinutes === 1
+                      ? 1
+                      : INTERVIEW_LEVEL_CONFIG[level].durationMinutes,
+                });
+              }}
               className="bg-background disabled:bg-accent-soft disabled:text-foreground rounded border px-2 py-2 text-sm disabled:opacity-100"
             >
               {selected?.levels.map((level) => (
@@ -147,11 +158,17 @@ export function InterviewSetup({
           </label>
           <InterviewDurationPicker
             value={choice.durationMinutes}
+            regularMinutes={
+              INTERVIEW_LEVEL_CONFIG[choice.level].durationMinutes
+            }
             disabled={disabled || isStarting}
             onChange={(value) =>
               onChoice({
                 ...choice,
-                durationMinutes: interviewDurationSchema.parse(Number(value)),
+                durationMinutes:
+                  value === "1"
+                    ? 1
+                    : INTERVIEW_LEVEL_CONFIG[choice.level].durationMinutes,
               })
             }
           />

@@ -1,10 +1,12 @@
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getProblem, createInterviewStart } from "@/lib/problems";
 import { acquireInterviewSession } from "@/lib/interview-sessions";
 import { prepareInterviewTurn } from "@/lib/interview-turn";
 import { problemReviews, reviewScene } from "@/lib/fixtures/problem-reviews";
 const assess = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/phase-assessment", () => ({ assessPhaseCoverage: assess }));
+beforeEach(() => vi.useFakeTimers({ toFake: ["Date"] }));
+afterEach(() => vi.useRealTimers());
 it("uses an earlier explanation on entering review while advancing only one stage", async () => {
   const p = getProblem("file-storage");
   const example = problemReviews.find((p) => p.problemId === "file-storage");
@@ -13,6 +15,7 @@ it("uses an earlier explanation on entering review while advancing only one stag
   const lease = acquireInterviewSession(started.sessionId, started);
   lease.commit({ phaseIndex: 1, coveredCriteria: [] });
   lease.release();
+  vi.setSystemTime(Date.now() + 240_000);
   assess.mockResolvedValue([0, 1]);
   const turn = await prepareInterviewTurn(
     p,
@@ -61,6 +64,7 @@ it("commits the handoff and one exhausted-stage advance under the same lease", a
   const lease = acquireInterviewSession(started.sessionId, started);
   lease.commit({ phaseIndex: 1, coveredCriteria: [] });
   lease.release();
+  vi.setSystemTime(Date.now() + 240_000);
   assess.mockResolvedValue([0, 1]);
   const turn = await prepareInterviewTurn(
     p,

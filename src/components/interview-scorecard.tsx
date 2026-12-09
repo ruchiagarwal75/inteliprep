@@ -49,7 +49,7 @@ export function InterviewScorecard({
     /^(?:Not enough evidence: scores are hidden|Scores show after you've used)/u.test(
       scorecard.session?.note ?? "",
     )
-      ? `Scores need at least ${scoringMinimumInWords((scorecard.session?.allowedSeconds ?? 2700) / 60)}. ${DESIGN_EXPLANATION_RULE}`
+      ? `Scores need at least ${scoringMinimumInWords(scorecard.session?.minimumSeconds)}. ${DESIGN_EXPLANATION_RULE}`
       : scorecard.session?.note;
   return (
     <div className="scorecard-content">

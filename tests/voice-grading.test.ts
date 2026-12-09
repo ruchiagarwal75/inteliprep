@@ -125,21 +125,21 @@ it("continues through existing resume and end routes with the same mock, clock a
     await db.operator`select (select count(*)::int from practice_game.boss_attempts) as bosses,(select count(*)::int from practice_game.points_ledger) as rewards,(select count(*)::int from practice_game.level_progress) as lessons,(select count(*)::int from practice_game.mock_access) as access`;
   expect(game).toEqual({ bosses: 0, rewards: 0, lessons: 0, access: 0 });
 });
-it("keeps thirty minutes out of the existing text start request", () => {
+it("uses thirty minutes for new text and voice starts", () => {
   expect(
     interviewStartRequestSchema.safeParse({
       problemId: "enterprise-rag-assistant",
       level: "mid",
       durationMinutes: 30,
     }).success,
-  ).toBe(false);
+  ).toBe(true);
   expect(
     interviewStartRequestSchema.safeParse({
       problemId: "enterprise-rag-assistant",
       level: "mid",
       durationMinutes: 45,
     }).success,
-  ).toBe(true);
+  ).toBe(false);
   expect(
     getProblem("enterprise-rag-assistant")?.levels.mid.openingMessage,
   ).toBeTruthy();

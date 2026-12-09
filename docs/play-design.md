@@ -5,7 +5,7 @@ The [RAG course specification](play-content/archive/rag-course-build.md) superse
 ## RAG boss and mock access
 
 After Topic 9, the path has a final boss: the existing enterprise RAG assistant
-mock at Mid level for 45 minutes. Free accounts have one attempt, counted at
+mock at Mid level for 30 minutes. Free accounts have one attempt, counted at
 session creation. Other mocks and boss retries require a server-owned Pro plan.
 The configured admin is always Pro. Existing sessions remain resumable and
 viewable on any plan. There is no payment or Pro-email integration.

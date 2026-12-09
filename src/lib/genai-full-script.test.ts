@@ -5,7 +5,7 @@ for (const id of [
   "ai-chat-assistant",
   "tool-using-ai-agent",
 ])
-  it(`keeps the full ${id} script within a 45-minute interview`, () => {
+  it(`keeps the full ${id} script within a 30-minute interview`, () => {
     const rows = fullInterviewScript();
     expect(rows).toHaveLength(37);
     expect(
@@ -13,12 +13,12 @@ for (const id of [
         .filter((row) => !row.action)
         .every((row) => row.task && !row.content),
     ).toBe(true);
-    expect(rows.at(-1)?.minute).toBe(44.5);
+    expect(rows.at(-1)?.minute).toBe(29.5);
     expect(
       rows.every(
         (r, i) =>
           r.minute > 0 &&
-          r.minute < 45 &&
+          r.minute < 30 &&
           (!i || r.minute > rows[i - 1].minute),
       ),
     ).toBe(true);

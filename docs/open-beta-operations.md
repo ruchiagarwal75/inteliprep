@@ -10,7 +10,7 @@ Google OAuth's Audience test-user setting is separate. If it is still Testing,
 the owner must publish it in Google Auth Platform for open signup. Keep the
 existing client, secret, scopes and Supabase callback unchanged.
 
-Free access still requires passing Topic 9 for one Mid, 45-minute RAG boss attempt.
+Free access still requires passing Topic 9 for one Mid, 30-minute RAG boss attempt.
 All other new mocks remain locked. Existing interview history remains readable.
 Per-user limits are unchanged: chat 10/minute, 120/hour, 200/day; starts 3/minute,
 10/hour, 10/day; written AI drills 150/day. The existing shared model-call count

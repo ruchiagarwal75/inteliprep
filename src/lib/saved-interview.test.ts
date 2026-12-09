@@ -36,7 +36,7 @@ describe("browser session snapshots", () => {
     saved.scorecard.endedAt = "2026-10-12T10:04:00.000Z";
     expect(savedInterviewSummary(saved).elapsedSeconds).toBe(240);
   });
-  it.each([1, 45, 60] as const)(
+  it.each([1, 30, 45, 60] as const)(
     "round-trips a %i-minute save and caps its duration at the original deadline",
     (minutes) => {
       const saved = savedFixture();
@@ -56,6 +56,19 @@ describe("browser session snapshots", () => {
       expect(savedInterviewSummary(saved).elapsedSeconds).toBe(30);
     },
   );
+  it("preserves the larger transcript for voice fallbacks without expanding new text saves", () => {
+    const saved = savedFixture();
+    saved.messages = Array.from(
+      { length: 103 },
+      () => saved.interview.openingMessage,
+    );
+    expect(savedInterviewSchema.safeParse(saved).success).toBe(false);
+    saved.interview.mode = "voice";
+    expect(savedInterviewSchema.safeParse(saved).success).toBe(true);
+    // Older voice fallbacks have a 30-minute clock and predate mode metadata.
+    delete saved.interview.mode;
+    expect(savedInterviewSchema.safeParse(saved).success).toBe(true);
+  });
   it("aligns browser fallback timestamps with the server clock instead of counting clock drift as time used", () => {
     const saved = savedFixture();
     saved.interview.timing = {

@@ -104,7 +104,7 @@ export async function gradeVoiceInterview(
           endedAt: new Date(
             Math.min(
               row.ended_at?.getTime() ?? Date.now(),
-              row.setup_at.getTime() + 30 * 60000,
+              row.setup_at.getTime() + row.duration_minutes * 60000,
             ),
           ).toISOString(),
           stageCount: await voiceAnsweredStages(sql, id),
@@ -116,7 +116,10 @@ export async function gradeVoiceInterview(
       kind: "claimed" as const,
       snapshot,
       claim: claim.claim,
-      timing: createInterviewTiming(30, row.setup_at.getTime()),
+      timing: createInterviewTiming(
+        row.duration_minutes,
+        row.setup_at.getTime(),
+      ),
     };
   });
   if (frozen.kind === "cached") return frozen.card;

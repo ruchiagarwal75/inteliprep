@@ -69,7 +69,7 @@ export async function withMockStartAccess<
       throw new MockStartAccessError("pro_required");
     if (boss && !fixedSelection)
       throw new ApiRequestError(
-        "The RAG boss uses Mid level and 45 minutes.",
+        `The RAG boss uses Mid level and ${RAG_BOSS.durationMinutes} minutes.`,
         400,
       );
     const needsTrial =

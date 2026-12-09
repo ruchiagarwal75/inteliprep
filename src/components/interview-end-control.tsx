@@ -99,6 +99,7 @@ export function InterviewEndControl({
         draft={draft}
         remainingSeconds={remainingSeconds}
         durationMinutes={interview?.timing?.durationMinutes}
+        level={interview?.level}
         onCancel={() => {
           setConfirmEnd(false);
           onCancelLeave();

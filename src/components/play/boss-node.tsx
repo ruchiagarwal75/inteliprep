@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { RAG_BOSS } from "@/lib/mock-access-public";
 import type { RagBossState } from "@/lib/rag-boss-public";
 import { BossGate } from "./boss-gate";
 import { InterviewerSprite, BOSS_LINES } from "./interviewer-sprite";
@@ -30,7 +31,7 @@ export function BossNode({
       <h2 id="rag-boss-title" data-game-label>
         Final boss: Design an enterprise RAG assistant
       </h2>
-      <p>Mid level · 45 min</p>
+      <p>Mid level · {RAG_BOSS.durationMinutes} min</p>
       {result && (
         <p>
           Score:{" "}

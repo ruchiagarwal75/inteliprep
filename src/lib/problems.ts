@@ -1,4 +1,5 @@
 import "server-only";
+import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
 import type { InterviewDuration } from "@/lib/interview-timer";
 import urlShortener from "@/lib/problems/url-shortener.json";
 import singleServerScaling from "@/lib/problems/single-server-scaling.json";
@@ -91,7 +92,8 @@ export function problemBriefs() {
 export function createInterviewStart(
   problem: ProblemDefinition,
   level: InterviewLevel,
-  durationMinutes: InterviewDuration = 45,
+  durationMinutes: InterviewDuration = INTERVIEW_LEVEL_CONFIG[level]
+    .durationMinutes,
 ): InterviewStart {
   const selection = { problemId: problem.id, level };
   const openingQuestion = questionAtEnd(problem.levels[level].openingMessage);
@@ -105,6 +107,7 @@ export function createInterviewStart(
   return {
     problemId: problem.id,
     level,
+    mode: "text",
     track: problem.track,
     stageNames: problem.phases.map(
       (_, index) => publicPhase(problem.phases, index, problem.track).title,

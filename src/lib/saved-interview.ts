@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LEGACY_UNTIMED_INTERVIEW_MINUTES } from "@/lib/interview-duration";
 import { boundedChatDraft } from "@/lib/chat-draft";
 import { voiceTurnSchema } from "./voice/protocol";
 import {
@@ -117,7 +118,10 @@ export const savedInterviewSchema = z
       ((saved.messages.length <= 102 &&
         (saved.endRequest?.messages.length ?? 0) <= 102) ||
         saved.voice ||
-        saved.interview.timing?.durationMinutes === 30) &&
+        saved.interview.mode === "voice" ||
+        // Older voice fallbacks carried a 30-minute clock but no mode.
+        (saved.interview.mode === undefined &&
+          saved.interview.timing?.durationMinutes === 30)) &&
       (!saved.scorecard || saved.hasEnded) &&
       (!saved.closedWithoutScoring ||
         (saved.hasEnded && !saved.scorecard && !saved.endRequest)) &&
@@ -226,7 +230,8 @@ export function savedInterviewSummary(
       : undefined,
     elapsedSeconds: Math.min(
       saved.scorecard?.session?.allowedSeconds ??
-        (saved.interview.timing?.durationMinutes ?? 45) * 60,
+        (saved.interview.timing?.durationMinutes ??
+          LEGACY_UNTIMED_INTERVIEW_MINUTES) * 60,
       saved.scorecard?.session?.elapsedSeconds ??
         Math.max(
           0,

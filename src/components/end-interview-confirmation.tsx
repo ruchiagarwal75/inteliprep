@@ -7,6 +7,8 @@ import {
 } from "@/lib/scoring-copy";
 import { InterviewDialog } from "@/components/interview-dialog";
 import { type InterviewDuration } from "@/lib/interview-timer";
+import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
+import type { InterviewLevel } from "@/lib/interview-selection";
 import { scoringEligibility } from "@/lib/scoring-eligibility";
 
 export function EndInterviewConfirmation({
@@ -18,6 +20,7 @@ export function EndInterviewConfirmation({
   withoutScoring = false,
   remainingSeconds,
   durationMinutes,
+  level = "mid",
 }: {
   open: boolean;
   draft: string;
@@ -27,6 +30,7 @@ export function EndInterviewConfirmation({
   withoutScoring?: boolean;
   remainingSeconds?: number;
   durationMinutes?: InterviewDuration;
+  level?: InterviewLevel;
 }) {
   const elapsed =
     durationMinutes !== undefined && remainingSeconds !== undefined
@@ -34,7 +38,7 @@ export function EndInterviewConfirmation({
       : undefined;
   const gate =
     durationMinutes !== undefined && elapsed !== undefined
-      ? scoringEligibility(durationMinutes, elapsed)
+      ? scoringEligibility(elapsed)
       : undefined;
   const early = !withoutScoring && gate && !gate.timeReady;
   return (
@@ -44,7 +48,7 @@ export function EndInterviewConfirmation({
         withoutScoring
           ? "Close this interview without scoring?"
           : switchTo === "new"
-            ? "End this interview and start a 45-minute interview?"
+            ? `End this interview and start a ${INTERVIEW_LEVEL_CONFIG[level].durationMinutes}-minute interview?`
             : switchTo === "problem"
               ? "End this interview before changing problems?"
               : "End this interview?"
@@ -54,8 +58,8 @@ export function EndInterviewConfirmation({
       {early && elapsed !== undefined && (
         <p role="note" className="scorecard-note">
           You&apos;re {elapsedInWords(elapsed)} in. Interviews need at least{" "}
-          {scoringMinimumInWords(durationMinutes ?? 45)} to get a score.{" "}
-          {DESIGN_EXPLANATION_RULE} End anyway?
+          {scoringMinimumInWords()} to get a score. {DESIGN_EXPLANATION_RULE}{" "}
+          End anyway?
         </p>
       )}
       {remainingSeconds !== undefined && remainingSeconds > 0 && (

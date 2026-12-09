@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
 /** Public entitlements. The server owns every decision and state change. */
 export const mockAccessSchema = z.object({
   plan: z.enum(["free", "pro"]),
@@ -13,7 +14,7 @@ export type MockPlan = MockAccess["plan"];
 export const RAG_BOSS = {
   problemId: "enterprise-rag-assistant",
   level: "mid",
-  durationMinutes: 45,
+  durationMinutes: INTERVIEW_LEVEL_CONFIG.mid.durationMinutes,
   href: "/play/rag#rag-boss",
   promptHref: "/play/rag?from=play#rag-boss",
 } as const;

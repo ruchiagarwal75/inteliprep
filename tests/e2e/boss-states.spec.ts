@@ -62,7 +62,7 @@ for (const theme of ["light", "dark"] as const)
             });
             await expect(dialog).toContainText("You get one free attempt.");
             await expect(dialog).toContainText(
-              "45 minutes. No hints. Show me your design.",
+              "30 minutes. No hints. Show me your design.",
             );
             await bossShot(page, `confirm-${theme}-${width}`);
             await dialog

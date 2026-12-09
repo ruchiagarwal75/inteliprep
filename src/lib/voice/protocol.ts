@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { chatMessageSchema } from "@/lib/chat";
+import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
 import { VOICE_TURN_CAP } from "./limits";
 export const VOICE_PROBLEM = "enterprise-rag-assistant";
 export const voiceStartInput = z.strictObject({
@@ -7,7 +8,9 @@ export const voiceStartInput = z.strictObject({
   sdp: z.string().startsWith("v=0").max(65536),
   problemId: z.literal(VOICE_PROBLEM).default(VOICE_PROBLEM),
   level: z.literal("mid").default("mid"),
-  durationMinutes: z.literal(30).default(30),
+  durationMinutes: z
+    .literal(INTERVIEW_LEVEL_CONFIG.mid.durationMinutes)
+    .default(INTERVIEW_LEVEL_CONFIG.mid.durationMinutes),
 });
 export const voicePublicSchema = z.object({
   mode: z.literal("voice").default("voice"),

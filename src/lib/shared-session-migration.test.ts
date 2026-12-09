@@ -34,7 +34,7 @@ afterEach(() => vi.unstubAllEnvs());
 describe("Redis session format migration", () => {
   it("keeps committed progress, frozen evidence and cached feedback while converting an old session to JSON", async () => {
     const previous = withInterviewSessionContext(() => {
-      const id = createInterviewSession(gradingSelection);
+      const id = createInterviewSession(gradingSelection, 45);
       const turn = acquireInterviewSession(id, gradingSelection);
       turn.commit({ phaseIndex: 1, coveredCriteria: [0] });
       turn.release();

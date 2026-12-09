@@ -30,7 +30,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("separate end-of-interview grading", () => {
-  it("keeps voice at fifteen minutes and two stages, and supplies thirty-minute depth context only for voice", async () => {
+  it("keeps voice at fifteen minutes and two stages, and includes the configured duration for voice", async () => {
     const at = (seconds: number, stages: number) =>
       gradeInterview(
         problem,
@@ -107,6 +107,9 @@ describe("separate end-of-interview grading", () => {
     );
     expect(data.private_rubric[0].strong).toBe(problem.rubric[0].strong);
     expect(data.candidate_level).toBe("mid");
+    expect(data.interview_duration_minutes).toBe(30);
+    expect(data.interview_mode).toBe("text");
+    expect(data.depth_guidance).toContain("30-minute interview");
     expect(data.final_diagram).toContain("API");
     expect(options.maxRetries).toBe(0);
     expect(options.timeout).toBeGreaterThan(115_000);
@@ -216,6 +219,12 @@ describe("separate end-of-interview grading", () => {
       { timing, answeredStageCount: 2 },
     );
     expect(mocks.create).toHaveBeenCalledOnce();
+    expect(
+      JSON.parse(mocks.create.mock.calls[0][0].input[0].content),
+    ).toMatchObject({
+      interview_duration_minutes: 45,
+      interview_mode: "text",
+    });
     expect(card.notScoredReason).toBeUndefined();
   });
   it("does not invoke grading for either current or legacy button-only transcripts", async () => {

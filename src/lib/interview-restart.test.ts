@@ -5,8 +5,8 @@ import {
 } from "@/lib/interview-restart";
 
 describe("starting another interview safely", () => {
-  it.each([1, 45])(
-    "starts a regular 45-minute interview after a %i-minute session while keeping its problem and difficulty",
+  it.each([1, 30, 45, 60])(
+    "starts a regular 30-minute interview after a %i-minute session while keeping its problem and difficulty",
     (durationMinutes) => {
       const current = {
         problemId: "url-shortener",
@@ -16,7 +16,7 @@ describe("starting another interview safely", () => {
       expect(nextInterviewSelection(current)).toEqual({
         problemId: "url-shortener",
         level: "senior",
-        durationMinutes: 45,
+        durationMinutes: 30,
       });
       expect(current.durationMinutes).toBe(durationMinutes);
     },

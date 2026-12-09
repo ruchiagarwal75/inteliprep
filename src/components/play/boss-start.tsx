@@ -104,8 +104,8 @@ export function BossStart({
         </div>
         <p>
           {free
-            ? "This is your free mock interview. You get one free attempt. It takes 45 minutes, and you can resume if you get disconnected."
-            : "Design an enterprise RAG assistant at Mid level. It takes 45 minutes, and you can resume if you get disconnected."}
+            ? `This is your free mock interview. You get one free attempt. It takes ${RAG_BOSS.durationMinutes} minutes, and you can resume if you get disconnected.`
+            : `Design an enterprise RAG assistant at Mid level. It takes ${RAG_BOSS.durationMinutes} minutes, and you can resume if you get disconnected.`}
         </p>
         {error && <p role="alert">{error}</p>}
         <div className={styles.actions}>

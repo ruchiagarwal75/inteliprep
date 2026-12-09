@@ -59,6 +59,7 @@ describe("POST /api/interview/start", () => {
       expect(interviewStartSchema.safeParse(body).success).toBe(true);
       expect(Object.keys(body).sort()).toEqual([
         "level",
+        "mode",
         "openingMessage",
         "phase",
         "problemId",
@@ -69,6 +70,8 @@ describe("POST /api/interview/start", () => {
         "timing",
         "track",
       ]);
+      expect(body.timing.durationMinutes).toBe(30);
+      expect(body.mode).toBe("text");
       expect(body.openingMessage.content).toBe(
         getProblem("url-shortener")
           ?.levels[level as "mid" | "senior" | "staff"].openingMessage.trim()

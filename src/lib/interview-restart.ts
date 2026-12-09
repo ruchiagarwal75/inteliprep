@@ -1,13 +1,12 @@
+import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
 import type { InterviewSelection } from "@/lib/interview-selection";
 
 /** A new regular interview retains the problem and difficulty, never a test-session duration. */
-export function nextInterviewSelection(
-  current: InterviewSelection,
-): InterviewSelection & { durationMinutes: 45 } {
+export function nextInterviewSelection(current: InterviewSelection) {
   return {
     problemId: current.problemId,
     level: current.level,
-    durationMinutes: 45,
+    durationMinutes: INTERVIEW_LEVEL_CONFIG[current.level].durationMinutes,
   };
 }
 

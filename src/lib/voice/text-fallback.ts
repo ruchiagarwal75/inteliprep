@@ -62,7 +62,10 @@ export async function voiceTextFallback(userId: string, id: string) {
         phaseIndex: row.phase_index,
         coveredCriteria: [],
         answeredStages: stages,
-        timing: createInterviewTiming(30, row.setup_at.getTime()),
+        timing: createInterviewTiming(
+          row.duration_minutes,
+          row.setup_at.getTime(),
+        ),
         phaseEnteredAt: row.phase_entered_at.toISOString(),
         busy: false,
         updatedAt: Date.now(),
@@ -77,6 +80,7 @@ export async function voiceTextFallback(userId: string, id: string) {
         level: "mid",
       });
       const interview = interviewStartSchema.parse({
+        mode: "voice",
         sessionId: id,
         problemId: problem.id,
         level: "mid",

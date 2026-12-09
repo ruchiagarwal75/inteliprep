@@ -43,7 +43,6 @@ export async function recordScoringThreshold(
   if (!saved.ownerUserId || !saved.timing || !at) return;
   if (
     !scoringEligibility(
-      saved.timing.durationMinutes,
       scoringElapsedSeconds(saved.timing, at),
       saved.answeredStages?.length ?? 0,
     ).eligible

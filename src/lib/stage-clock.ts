@@ -2,13 +2,15 @@ import {
   interviewWrapUpSeconds,
   type InterviewTiming,
 } from "@/lib/interview-timer";
-import { VOICE_LEVEL_CONFIG } from "./voice/pacing";
+import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
+import type { InterviewLevel } from "@/lib/interview-selection";
 export type StageClock = {
   timing: InterviewTiming;
+  level?: InterviewLevel;
   enteredAt: string;
   now?: number;
 };
-export const STAGE_TIMES = [
+const LEGACY_STAGE_TIMES = [
   { min: 3, max: 8 },
   { min: 0, max: Infinity },
   { min: 8, max: 15 },
@@ -23,12 +25,12 @@ export function stageTimeGate(
   if (!clock || clock.timing.durationMinutes === 1)
     return { advance: complete, wrap: false };
   const now = clock.now ?? Date.now();
-  const scale = clock.timing.durationMinutes / 45;
+  const { durationMinutes } = clock.timing;
   const remaining = Date.parse(clock.timing.deadlineAt) - now;
-  if (remaining <= interviewWrapUpSeconds(clock.timing.durationMinutes) * 1000)
+  if (remaining <= interviewWrapUpSeconds(durationMinutes, clock.level) * 1000)
     return { advance: false, wrap: true };
-  if (clock.timing.durationMinutes === 30) {
-    const limits = VOICE_LEVEL_CONFIG.mid.stages[index];
+  if (durationMinutes !== 45 && durationMinutes !== 60) {
+    const limits = INTERVIEW_LEVEL_CONFIG[clock.level ?? "mid"].stages[index];
     if (!limits || index >= 4) return { advance: false, wrap: false };
     const elapsed = (now - Date.parse(clock.enteredAt)) / 1000;
     return {
@@ -38,8 +40,9 @@ export function stageTimeGate(
   }
   if (index >= 3) return { advance: false, wrap: false };
   if (index === 1) return { advance: complete, wrap: false };
+  const scale = durationMinutes / 45;
   const elapsed = Math.max(0, now - Date.parse(clock.enteredAt));
-  const limits = STAGE_TIMES[index];
+  const limits = LEGACY_STAGE_TIMES[index];
   return {
     advance:
       elapsed >= limits.min * 60_000 * scale &&

@@ -24,6 +24,7 @@ import { auditDiagram } from "@/lib/diagram-audit";
 import { GradingOutputError, gradingFailureKind } from "@/lib/grading-failure";
 import { logServerEvent } from "@/lib/server-events";
 import type { InterviewTiming } from "@/lib/interview-timer";
+import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
 import {
   scoringEligibility,
   scoringElapsedSeconds,
@@ -70,10 +71,8 @@ export async function gradeInterview(
   signal?.throwIfAborted();
   if (session?.timing) {
     const gate = scoringEligibility(
-      session.timing.durationMinutes,
       scoringElapsedSeconds(session.timing, endedAt),
       session.answeredStageCount,
-      session.mode === "voice" ? 900 : undefined,
     );
     if (!gate.eligible)
       return shortInterviewScorecard(
@@ -96,6 +95,10 @@ export async function gradeInterview(
       ),
     );
   session?.onProgress?.("reading");
+  const durationMinutes =
+    session?.timing?.durationMinutes ??
+    INTERVIEW_LEVEL_CONFIG[level].durationMinutes;
+  const voice = session?.mode === "voice";
   const text = JSON.stringify({
     problem: {
       id: problem.id,
@@ -118,14 +121,17 @@ export async function gradeInterview(
         : {}),
     },
     candidate_level: level,
-    ...(session?.mode === "voice"
+    interview_mode: voice ? "voice" : "text",
+    interview_duration_minutes: durationMinutes,
+    depth_guidance:
+      `Judge depth fairly for this ${durationMinutes}-minute interview. Keep the configured rubric and scoring weights.` +
+      (voice
+        ? " Transcription can contain recognition errors. Interrupted, unheard interviewer text is excluded."
+        : ""),
+    ...(voice
       ? {
-          interview_mode: "voice",
-          interview_duration_minutes: session.timing?.durationMinutes ?? 30,
           evidence_source:
             "Client-reported voice transcript, with verified text turns if the call continued in text.",
-          depth_guidance:
-            "Judge depth fairly for this 30 minute interview. Keep the configured rubric and scoring weights. Transcription can contain recognition errors. Interrupted, unheard interviewer text is excluded.",
         }
       : {}),
     level_expectations: problem.levels[level].expectations,

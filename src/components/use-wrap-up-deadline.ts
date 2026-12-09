@@ -21,7 +21,11 @@ export function useWrapUpDeadline(
       !interview?.timing ||
       interview.timing.durationMinutes === 1 ||
       busy ||
-      remaining > interviewWrapUpSeconds(interview.timing.durationMinutes) ||
+      remaining >
+        interviewWrapUpSeconds(
+          interview.timing.durationMinutes,
+          interview.level,
+        ) ||
       remaining <= 0 ||
       applied.current
     )

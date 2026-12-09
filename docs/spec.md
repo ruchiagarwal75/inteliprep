@@ -15,7 +15,7 @@ Oct 2, 2026 · @Ruchi Agarwal
 
 ## Overview and goals
 
-Phase 1 ships a web app where an AI interviewer runs a 45 minute system design interview over text chat while watching the candidate's whiteboard. Voice and video come later and reuse this same interviewer engine.
+Phase 1 ships a web app where an AI interviewer runs a 30 minute system design interview over text chat while watching the candidate's whiteboard. Voice and video come later and reuse this same interviewer engine.
 
 Goals:
 
@@ -37,7 +37,7 @@ Success metrics for launch:
 | Embedded Excalidraw whiteboard               | Video avatar                                         |
 | AI reads the diagram as text and as an image | Live cursor tracking or real-time drawing commentary |
 | 5 to 10 curated problems with rubrics        | User-created problems                                |
-| Phase tracking and a 45 minute timer         | Multi-interviewer panels                             |
+| Phase tracking and a 30 minute timer         | Multi-interviewer panels                             |
 | End-of-interview scorecard                   | Peer or human review                                 |
 | Email sign-in and session history            | Payments and team plans                              |
 
@@ -48,7 +48,7 @@ Success metrics for launch:
 3. Candidate asks clarifying questions in chat and draws on the whiteboard.
 4. On each candidate message, the app sends the chat and current diagram to the backend. The interviewer answers clarifications, waits during drawing/explanation, or asks at most one follow-up during discussion.
 5. The interviewer moves through stages as the candidate covers their criteria and invites discussion.
-6. At 45 minutes (or when the candidate clicks End), the interviewer wraps up.
+6. At 30 minutes (or when the candidate clicks End), the interviewer wraps up.
 7. The app shows a scorecard with scores per area, strengths, gaps, and the final diagram.
 
 ## Architecture
@@ -79,7 +79,7 @@ Components:
 - **Whiteboard:** Excalidraw with `onChange` wired to local state. Load it client-side only (`dynamic(..., { ssr: false })`).
 - **Chat panel:** Message list plus input. Renders the AI reply as it streams in.
 - **Phase indicator:** Shows the current phase, set by the server.
-- **Timer:** Counts down from 45 minutes. Server time is the source of truth so a refresh does not reset it.
+- **Timer:** Counts down from 30 minutes. Server time is the source of truth so a refresh does not reset it.
 - **End button:** Confirms the decision, optionally includes an unsent answer, then freezes the session and opens the scorecard.
 
 State handling:
@@ -203,21 +203,19 @@ Development logs record attachment status without image data.
 
 Interview quality comes from server-side structure (phases, rubric, time) wrapped around the model, not from one large prompt.
 
-**Phases and time budget (45 minutes)**
+**Phases and time budget (30 minutes)**
 
-| Phase                    | Target time | Exit signal                                     |
-| ------------------------ | ----------- | ----------------------------------------------- |
-| 1. Requirements          | 5 min       | Functional and non-functional needs stated      |
-| 2. Estimates             | 5 min       | Rough QPS, storage, read/write ratio            |
-| 3. API and data model    | 5 min       | Core endpoints and main entities                |
-| 4. High-level design     | 10 min      | Diagram has the main components connected       |
-| 5. Deep dive             | 12 min      | Two rubric areas explored in depth              |
-| 6. Tradeoffs and wrap-up | 8 min       | Bottlenecks, failure modes, candidate questions |
+| Stage | Target | Adaptive range |
+| --- | --- | --- |
+| Clarify requirements | 4:00 | 4:00 to 5:00 |
+| Draw and explain | 6:00 | 4:00 to 8:00 |
+| Core design | 9:20 | 7:00 to 11:40 |
+| Scaling and reliability | 6:40 | 5:00 to 8:20 |
+| Tradeoffs and wrap-up | 4:00 | 4:00, then deadline |
 
-The table above is the planned timed interview flow. The current prototype uses
-the problem-specific stages below with a single deadline for the whole interview.
-Per-stage timed transitions remain deferred; stage changes preserve the candidate's
-drawing and explanation pacing and are driven by coverage and candidate permission.
+Mid, Senior and Staff use this schedule in new text and voice interviews.
+The server applies the gates at turn boundaries and reserves the final four
+minutes for wrap-up.
 
 **Problem config (hidden from the candidate)**
 
@@ -270,8 +268,7 @@ start leaves the old interview visible. Each committed autosave updates its cach
 history summary rather than rereading every transcript and native drawing.
 Development console event `[interview] Start timing` reports preparation, request,
 save, and total milliseconds without candidate content.
-New 45-minute interview retains the problem and difficulty and always uses the regular
-45-minute duration, with fresh chat, baselines, and a blank board. Leaving an active
+New 30-minute interview retains the problem and difficulty, with fresh chat, baselines, and a blank board. Leaving an active
 session with New interview or Change problem first offers end-and-score confirmation,
 including the existing choice about an unsent answer. Cancellation keeps the session.
 The old session's ended state and evidence save before switching; a failed scorecard
@@ -485,7 +482,7 @@ expired row says Time expired and offers Finish, with time capped at its limit; 
 does not claim a scorecard exists or generate one in the background. Legacy unfinished
 records without a saved deadline say Saved with timing checked on reopen. History
 refreshes its display clock while open without changing archived interview data.
-New interview preserves history and starts a 45-minute session of the displayed
+New interview preserves history and starts a 30-minute session of the displayed
 problem and difficulty. Active sessions require confirmation to end before either
 switch action. Change problem clears the active pointer and opens the picker,
 retaining the current selection. Reopening a stored scorecard
@@ -502,21 +499,15 @@ before an asynchronous save commits can lose the latest unsaved changes.
 
 **Interview timer (current)**
 
-Before starting, the candidate selects 45 minutes (default) or 1 hour. A guarded
-1-minute option is available only for development/admin testing.
-`POST /api/interview/start` accepts optional `durationMinutes` of 45 or 60, plus
-the server-authorized test value 1. The server creates `timing: { startedAt, deadlineAt, durationMinutes }`
-and returns a clock-calibration timestamp (`serverTime`). Client-supplied start
-times or deadlines are ignored. The deadline is included in the encrypted resume
-checkpoint and stored with the interview in IndexedDB. Every completed chat
-checkpoint retains the original deadline.
+New interviews have a 30-minute deadline at every level. A guarded 1-minute
+option is available for development and admin testing. The text start API takes
+an optional `durationMinutes` of 30 or the authorized test value 1. The server
+returns its own start time, deadline and duration, plus a clock-calibration
+timestamp. The encrypted checkpoint and IndexedDB save retain that deadline.
 
-Stage timing scales from the 45-minute baseline. The shared client/server wrap-up
-window is 8 minutes for a 45-minute session and 10 minutes 40 seconds for a one-hour
-session. Scoring retains the one-third-duration evidence threshold (20 minutes
-and at least two answered stages for a one-hour interview). One-minute tests remain
-excluded from regular usage totals; one-hour sessions are ordinary interviews.
-Existing saved attempts retain their original timing and require no migration.
+Scoring requires at least 15 minutes and evidence from two stages. The grader
+receives the scheduled duration. Existing timed interviews retain their original
+deadlines and stage pacing.
 
 The visible countdown recomputes the difference between that fixed deadline and
 server-aligned wall time. It does not decrement a tick counter, so delayed callbacks,
@@ -541,10 +532,9 @@ immutable grading snapshot, and cached result as manual ending. Failed grading
 shows Retry scorecard; it does not repeatedly call the provider. A stored scorecard
 is never regenerated automatically.
 
-Elapsed time does not advance stages or change rubric weights. Scorecards report
-server-derived time used against the scheduled time. Attempts under ten minutes of
-a 45-minute session, and 1-minute test sessions, have provisional area feedback and
-no overall signal. Unexplored areas remain unassessed. The deadline continues while the page is closed; automatic
+Scorecards report server-derived time used against the scheduled time. Attempts
+under 15 minutes or with evidence from fewer than two stages receive an unscored
+result. Unexplored areas remain unassessed. The deadline continues while the page is closed; automatic
 grading runs when an unfinished expired save is reopened. Background browser
 scheduling can delay the grading request, while server deadline enforcement prevents
 extra chat. Clock calibration assumes a stable device clock between connections;
@@ -958,16 +948,12 @@ Storage remains version 1; all new checkpoint and scorecard fields are optional.
 History stores every interview attempt per account in this browser, across difficulty and duration. Home shows the three latest attempts; View all reveals the rest. Reading history never mutates records or the selected interview. Explicit deletion only affects the selected attempt; unreadable and legacy records remain intact. Sign-out keeps history. IndexedDB remains account scoped. A bounded account/session/tab draft
 journal closes the 300 ms debounce and unload window without replacing history.
 
-Stage criteria remain private, structured, quote-verified assessments. Topic
-coverage alone no longer advances a 45-minute session. Stage entry times persist
-in shared records/checkpoints: clarify has a 3-minute minimum and 8-minute maximum;
-core has an 8-minute minimum and 15-minute maximum. Drawing leaves on explicit
-review with a sketch. Scaling holds until the final 8 minutes, following the
-acceptance rule that wrap-up must never start earlier. At that boundary the server
-forces wrap-up, including on resume; the client refreshes that checkpoint without
-remounting the board. The final-time exception overrides other minimums. One-minute
-tests skip minimums and appear in setup only with
-`NEXT_PUBLIC_ENABLE_TEST_INTERVIEWS=1`. Level timings are identical.
+Stage criteria remain private, structured and verified against quotes. Shared
+checkpoints retain stage entry times. Text and voice use the adaptive schedule
+above. An explicit request to draw can hand off from clarification in text mode.
+The server forces wrap-up at the remaining-time boundary, including on resume.
+The client refreshes that checkpoint without remounting the board. One-minute
+tests skip the stage minimums.
 
 Every turn receives the current semantic diagram, resolved arrow bindings, loose
 text and changes, labeled “Candidate’s current whiteboard”. Images supplement the
@@ -983,7 +969,7 @@ The live page has only End interview as a session control. Board/Chat tabs repla
 the desktop split below 900 px; below 600 px a dismissible laptop note appears once.
 Results have top practice links and Scorecard/Transcript/Final diagram tabs. Final
 diagrams are read-only, fitted, and hide editor toolbars. New scorecards hide all
-numeric scores before one third of the allowed duration (15 of 45 minutes), or
+numeric scores before 15 minutes, or
 when fewer than two stages contain candidate answers. Exact evidence is retained.
 An empty attempt shows only the retry explanation. Existing saved scorecards still
 parse without the new optional metadata.
@@ -1147,8 +1133,8 @@ and factual interviewer replies; they do not award candidate evidence. Legacy
 saved openings display their own closing question without rewriting stored chat.
 # Beta readiness: scoring eligibility
 
-The scorer and early-end warning share one rule: one third of the configured
-duration and technical answers in two stages. The server checks eligibility
+The scorer and early-end warning share the 15-minute threshold and require
+technical answers in two stages. The server checks eligibility
 before any grading provider call. Ineligible sessions get a deterministic,
 neutral result with elapsed time, the rule and a link back to the Brief. They
 have no model judgments or area scores. New results persist `notScoredReason`

@@ -30,7 +30,7 @@ it("does not expose test duration in production even with the flag", () => {
   expect(
     renderToStaticMarkup(
       createElement(InterviewDurationPicker, {
-        value: 45,
+        value: 30,
         disabled: false,
         onChange: () => {},
       }),
@@ -40,7 +40,7 @@ it("does not expose test duration in production even with the flag", () => {
   expect(
     renderToStaticMarkup(
       createElement(InterviewDurationPicker, {
-        value: 45,
+        value: 30,
         disabled: false,
         onChange: () => {},
       }),

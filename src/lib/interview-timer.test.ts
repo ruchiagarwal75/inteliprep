@@ -12,7 +12,7 @@ import { interviewStartRequestSchema } from "@/lib/interview-selection";
 
 const now = Date.parse("2026-10-12T20:00:00.000Z");
 describe("interview deadline and countdown", () => {
-  it.each([1, 45, 60] as const)(
+  it.each([1, 30, 45, 60] as const)(
     "creates a fixed %i-minute deadline",
     (minutes) => {
       const timing = createInterviewTiming(minutes, now);
@@ -21,20 +21,33 @@ describe("interview deadline and countdown", () => {
       expect(remainingInterviewSeconds(timing, now)).toBe(minutes * 60);
     },
   );
-  it("defaults new interviews to 45 minutes and accepts the explicit 1-minute test mode", () => {
+  it("defaults new interviews to 30 minutes and accepts the explicit 1-minute test mode", () => {
     const selection = { problemId: "single-server-scaling", level: "mid" };
-    expect(interviewStartRequestSchema.parse(selection).durationMinutes).toBe(
-      45,
-    );
+    for (const level of ["mid", "senior", "staff"])
+      expect(
+        interviewStartRequestSchema.parse({ ...selection, level })
+          .durationMinutes,
+      ).toBe(30);
     expect(
       interviewStartRequestSchema.parse({ ...selection, durationMinutes: 1 })
         .durationMinutes,
     ).toBe(1);
     expect(
-      interviewStartRequestSchema.parse({ ...selection, durationMinutes: 60 })
+      interviewStartRequestSchema.parse({ ...selection, durationMinutes: 30 })
         .durationMinutes,
-    ).toBe(60);
-    for (const durationMinutes of [0, 2, 46, 59, 61, "1", "60", Infinity])
+    ).toBe(30);
+    for (const durationMinutes of [
+      0,
+      2,
+      45,
+      46,
+      59,
+      60,
+      61,
+      "1",
+      "60",
+      Infinity,
+    ])
       expect(
         interviewStartRequestSchema.safeParse({ ...selection, durationMinutes })
           .success,
@@ -51,7 +64,7 @@ describe("interview deadline and countdown", () => {
     expect(parsed).toEqual({
       problemId: "single-server-scaling",
       level: "mid",
-      durationMinutes: 45,
+      durationMinutes: 30,
     });
   });
   it("expires at the exact deadline, stays at zero, and rounds fractional seconds up", () => {
@@ -85,6 +98,7 @@ describe("interview deadline and countdown", () => {
     expect(formatInterviewTime(seconds)).toBe(formatted);
   });
   it("scales the same wrap-up window for client and server", () => {
+    expect(interviewWrapUpSeconds(30)).toBe(240);
     expect(interviewWrapUpSeconds(45)).toBe(480);
     expect(interviewWrapUpSeconds(60)).toBe(640);
   });

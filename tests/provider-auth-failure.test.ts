@@ -24,6 +24,7 @@ vi.mock("@/lib/phase-assessment", () => ({
   assessPhaseCoverage: async () => [],
 }));
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
   vi.stubGlobal("indexedDB", new IDBFactory());
   vi.stubEnv("OPENAI_KEY", "test-key");
   mocks.stream.mockReset();
@@ -31,6 +32,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -70,6 +72,7 @@ describe("provider failures across API, browser account scope, and saved intervi
       const lease = acquireInterviewSession(saved.id, saved.interview);
       lease.commit({ phaseIndex: 1, coveredCriteria: [] });
       lease.release();
+      vi.setSystemTime(Date.now() + 240_000);
       saved.messages.push({
         role: "user",
         content: "Let's discuss my design. Requests use shared storage.",

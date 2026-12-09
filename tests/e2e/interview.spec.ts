@@ -76,8 +76,9 @@ async function signIn(
     },
   ]);
 }
-for (const durationMinutes of [45, 60]) {
-  test(`${durationMinutes}-minute interview from brief through saved results, with no external model calls`, async ({
+for (const feedbackAction of ["answer", "skip"]) {
+  const durationMinutes = 30;
+  test(`30-minute interview from brief through saved results and ${feedbackAction} feedback`, async ({
     page,
     context,
   }) => {
@@ -99,11 +100,9 @@ for (const durationMinutes of [45, 60]) {
     await expect(
       page.getByRole("heading", { name: "Your practice brief" }),
     ).toBeVisible();
-    await expect(page.getByLabel("Duration").locator("option")).toHaveText([
-      "45 minutes",
-      "1 hour",
-    ]);
-    await page.getByLabel("Duration").selectOption(String(durationMinutes));
+    await expect(page.getByLabel("Duration", { exact: true })).toHaveText(
+      "30 minutes",
+    );
     let starts = 0;
     page.on("request", (request) => {
       if (
@@ -156,7 +155,7 @@ for (const durationMinutes of [45, 60]) {
     await expect(
       page.getByRole("button", { name: "End interview", exact: true }),
     ).toBeEnabled();
-    if (durationMinutes === 60) {
+    if (feedbackAction === "skip") {
       await expect(
         page.getByRole("status").filter({ hasText: "✓ Saved" }),
       ).toBeVisible();
@@ -171,8 +170,8 @@ for (const durationMinutes of [45, 60]) {
       const [minutes, seconds] = (await page.getByRole("timer").innerText())
         .split(":")
         .map(Number);
-      expect(minutes * 60 + seconds).toBeLessThanOrEqual(3600);
-      expect(minutes * 60 + seconds).toBeGreaterThan(3540);
+      expect(minutes * 60 + seconds).toBeLessThanOrEqual(1800);
+      expect(minutes * 60 + seconds).toBeGreaterThan(1740);
     }
     await page
       .getByRole("button", { name: "End interview", exact: true })
@@ -212,7 +211,7 @@ for (const durationMinutes of [45, 60]) {
     await expect(
       feedback.getByRole("button", { name: "Send", exact: true }),
     ).toBeDisabled();
-    if (durationMinutes === 45) {
+    if (feedbackAction === "answer") {
       await feedback
         .getByRole("button", { name: "Loved it", exact: true })
         .click();

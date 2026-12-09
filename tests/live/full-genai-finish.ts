@@ -5,6 +5,7 @@ import { verifiedEndMessages } from "@/lib/interview-transcript";
 import { acquireInterviewEnd } from "@/lib/interview-sessions";
 import { gradeInterview } from "@/lib/interview-grading";
 import type { ProblemDefinition } from "@/lib/problems";
+import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
 import type { Scene } from "@/lib/scene";
 import { fullInterviewImages } from "./full-genai-images";
 import type { AdaptiveTurn } from "./full-genai-script";
@@ -38,7 +39,8 @@ export async function finishFullGenaiInterview({
   visited: Set<number>;
 }) {
   const problemId = problem.id;
-  vi.setSystemTime(epoch + 45 * 60_000);
+  const durationMinutes = INTERVIEW_LEVEL_CONFIG.senior.durationMinutes;
+  vi.setSystemTime(epoch + durationMinutes * 60_000);
   const session = getCachedSession(sessionId);
   if (!session?.transcript) throw Error("Missing final verified transcript");
   const messages = verifiedEndMessages(sessionId, session.transcript.messages);
@@ -107,7 +109,7 @@ export async function finishFullGenaiInterview({
       calls: calls.filter((c) => c.label.startsWith(label + ":")),
     };
     writeFileSync(path + ".json", JSON.stringify(result, null, 2));
-    expect(result.elapsedSeconds).toBe(2700);
+    expect(result.elapsedSeconds).toBe(durationMinutes * 60);
     expect(result.answeredStages).toBeGreaterThanOrEqual(2);
     expect(result.scorecard.notScoredReason).toBeUndefined();
     expect(result.scorecard.areas).toHaveLength(7);

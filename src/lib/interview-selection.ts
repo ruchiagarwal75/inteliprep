@@ -1,9 +1,11 @@
 import { z } from "zod";
 import { interviewPhaseSchema } from "@/lib/interview-phase";
 import {
-  textInterviewDurationSchema,
+  newInterviewDurationSchema,
   interviewTimingSchema,
 } from "@/lib/interview-timer";
+import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
+import { interviewModeSchema } from "@/lib/interview-mode";
 
 /** Public selection and response types; no interviewer configuration lives here. */
 export const interviewLevelSchema = z.enum(["mid", "senior", "staff"]);
@@ -17,6 +19,7 @@ export const interviewSelectionSchema = z.object({
   level: interviewLevelSchema,
 });
 export const interviewStartSchema = interviewSelectionSchema.extend({
+  mode: interviewModeSchema.optional(),
   timing: interviewTimingSchema.optional(),
   serverTime: z.iso.datetime().optional(),
   sessionId: z.uuid(),
@@ -29,11 +32,28 @@ export const interviewStartSchema = interviewSelectionSchema.extend({
     content: z.string().min(1).max(8_000),
   }),
 });
-export const interviewStartRequestSchema = interviewSelectionSchema.extend({
-  requestId: z.uuid().optional(),
-  durationMinutes: textInterviewDurationSchema.default(45),
-  launch: z.literal("rag_boss").optional(),
-});
+export const interviewStartRequestSchema = interviewSelectionSchema
+  .extend({
+    requestId: z.uuid().optional(),
+    durationMinutes: newInterviewDurationSchema.optional(),
+    launch: z.literal("rag_boss").optional(),
+  })
+  .refine(
+    ({ level, durationMinutes }) =>
+      durationMinutes === undefined ||
+      durationMinutes === 1 ||
+      durationMinutes === INTERVIEW_LEVEL_CONFIG[level].durationMinutes,
+    {
+      path: ["durationMinutes"],
+      message: "Invalid duration for this interview level",
+    },
+  )
+  .transform(({ level, durationMinutes, ...selection }) => ({
+    ...selection,
+    level,
+    durationMinutes:
+      durationMinutes ?? INTERVIEW_LEVEL_CONFIG[level].durationMinutes,
+  }));
 export type InterviewLevel = z.infer<typeof interviewLevelSchema>;
 export type InterviewSelection = z.infer<typeof interviewSelectionSchema>;
 export type InterviewStart = z.infer<typeof interviewStartSchema>;

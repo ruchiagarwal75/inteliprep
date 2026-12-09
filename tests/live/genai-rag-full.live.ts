@@ -5,5 +5,5 @@ vi.mock("@/lib/beta-config", async (original) => ({
   usesSharedStore: () => false,
 }));
 vi.mock("@/lib/observed-model-request", async () => import("./observed-live"));
-it("runs a complete Senior enterprise-rag-assistant interview through a simulated 45 minutes", () =>
+it("runs a complete Senior enterprise-rag-assistant interview through a simulated 30 minutes", () =>
   runFullGenaiInterview("enterprise-rag-assistant"));

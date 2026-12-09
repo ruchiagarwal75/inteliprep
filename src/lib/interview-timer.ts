@@ -1,13 +1,16 @@
 import { z } from "zod";
+import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
+import type { InterviewLevel } from "@/lib/interview-selection";
 
-export const textInterviewDurationSchema = z.union([
-  z.literal(1),
-  z.literal(45),
-  z.literal(60),
+export const newInterviewDurationSchema = z.literal([
+  1,
+  ...Object.values(INTERVIEW_LEVEL_CONFIG).map(
+    ({ durationMinutes }) => durationMinutes,
+  ),
 ]);
 export const interviewDurationSchema = z.union([
-  textInterviewDurationSchema,
-  z.literal(30),
+  newInterviewDurationSchema,
+  z.literal([45, 60]),
 ]);
 export type InterviewDuration = z.infer<typeof interviewDurationSchema>;
 export const interviewTimingSchema = z
@@ -24,16 +27,19 @@ export const interviewTimingSchema = z
   );
 export type InterviewTiming = z.infer<typeof interviewTimingSchema>;
 
-/** The client and server use the same wrap-up window, scaled from 8 of 45 minutes. */
+/** Keep the original wrap-up window for interviews started before the new schedule. */
 export function interviewWrapUpSeconds(
   durationMinutes: InterviewDuration,
+  level: InterviewLevel = "mid",
 ): number {
-  if (durationMinutes === 30) return 240;
-  return (durationMinutes / 45) * 480;
+  if (durationMinutes === 45 || durationMinutes === 60)
+    return (durationMinutes / 45) * 480;
+  return INTERVIEW_LEVEL_CONFIG[level].stages[4].target;
 }
 
 export function createInterviewTiming(
-  durationMinutes: InterviewDuration = 45,
+  durationMinutes: InterviewDuration = INTERVIEW_LEVEL_CONFIG.mid
+    .durationMinutes,
   now = Date.now(),
 ): InterviewTiming {
   return {

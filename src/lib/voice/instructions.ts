@@ -1,6 +1,7 @@
 import "server-only";
 import { getProblem } from "@/lib/problems";
-import { VOICE_LEVEL_CONFIG, voicePhaseTitle } from "./pacing";
+import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
+import { voicePhaseTitle } from "./pacing";
 export const VOICE_INTERVIEWER_PREFIX = [
   "You are a senior engineer conducting a system design interview in English. Stay in that role throughout the call.",
   "Use one to three short sentences per turn and ask one question at a time. Speak naturally. Use no lists or markdown. Say numbers naturally, such as ten thousand requests a second. Do not use em dashes.",
@@ -23,7 +24,7 @@ export function voiceInstructions() {
       id: fact.id,
       value: fact.answers.mid,
     })) ?? [];
-  const config = VOICE_LEVEL_CONFIG.mid;
+  const config = INTERVIEW_LEVEL_CONFIG.mid;
   return (
     VOICE_INTERVIEWER_PREFIX +
     "\n\n" +

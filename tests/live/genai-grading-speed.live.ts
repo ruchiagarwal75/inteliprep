@@ -5,6 +5,7 @@ import { z } from "zod";
 import { chatMessageSchema } from "@/lib/chat";
 import { getProblem } from "@/lib/problems";
 import { gradeInterview } from "@/lib/interview-grading";
+import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
 import { createInterviewTiming } from "@/lib/interview-timer";
 import { fixtureScene } from "./genai-fixture";
 import { calls, metered } from "./model-meter";
@@ -62,6 +63,7 @@ it.concurrent.each(Array.from({ length: 10 }, (_, index) => index))(
     let success = false;
     try {
       const endedAt = new Date().toISOString();
+      const durationMinutes = INTERVIEW_LEVEL_CONFIG.senior.durationMinutes;
       const scorecard = await metered(`speed-${sample}`, () =>
         gradeInterview(
           problem,
@@ -70,7 +72,10 @@ it.concurrent.each(Array.from({ length: 10 }, (_, index) => index))(
           endedAt,
           undefined,
           {
-            timing: createInterviewTiming(45, Date.parse(endedAt) - 2700000),
+            timing: createInterviewTiming(
+              durationMinutes,
+              Date.parse(endedAt) - durationMinutes * 60_000,
+            ),
             answeredStageCount: 5,
             onProgress: (stage) => progress.push(stage),
           },

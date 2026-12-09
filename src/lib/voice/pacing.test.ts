@@ -1,12 +1,15 @@
 import { expect, it } from "vitest";
-import { VOICE_LEVEL_CONFIG, nextVoicePhase } from "./pacing";
+import { nextVoicePhase } from "./pacing";
+import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
 import { voiceInstructions, VOICE_INTERVIEWER_PREFIX } from "./instructions";
 import { getProblem } from "@/lib/problems";
 import { voiceSessionConfiguration } from "./provider";
 import { vi, afterEach } from "vitest";
 afterEach(() => vi.unstubAllEnvs());
 it("keeps the approved targets at thirty minutes and every minimum at four minutes or more", () => {
-  const stages = VOICE_LEVEL_CONFIG.mid.stages;
+  for (const config of Object.values(INTERVIEW_LEVEL_CONFIG))
+    expect(config.durationMinutes).toBe(30);
+  const stages = INTERVIEW_LEVEL_CONFIG.mid.stages;
   expect(stages.map((s) => s.target)).toEqual([240, 360, 560, 400, 240]);
   expect(stages.reduce((sum, s) => sum + s.target, 0)).toBe(1800);
   expect(stages.every((s) => s.min >= 240)).toBe(true);

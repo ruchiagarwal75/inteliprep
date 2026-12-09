@@ -18,6 +18,10 @@ import { PracticeHome } from "@/components/practice-home";
 import { InterviewBrief } from "@/components/interview-brief";
 import { withMascotTest } from "@/lib/mascot-timing";
 import { interviewHref } from "@/lib/interview-navigation";
+import {
+  INTERVIEW_LEVEL_CONFIG,
+  LEGACY_UNTIMED_INTERVIEW_MINUTES,
+} from "@/lib/interview-duration";
 import { nextInterviewSelection } from "@/lib/interview-restart";
 import { remainingInterviewSeconds } from "@/lib/interview-timer";
 import dynamic from "next/dynamic";
@@ -55,7 +59,7 @@ export function InterviewWorkspace({
     {
       problemId: problems[0]?.problemId ?? "single-server-scaling",
       level: "mid",
-      durationMinutes: 45,
+      durationMinutes: INTERVIEW_LEVEL_CONFIG.mid.durationMinutes,
     },
   );
   useInterviewNavigation({
@@ -101,7 +105,9 @@ export function InterviewWorkspace({
     ? {
         problemId: library.opened.interview.problemId,
         level: library.opened.interview.level,
-        durationMinutes: library.opened.interview.timing?.durationMinutes ?? 45,
+        durationMinutes:
+          library.opened.interview.timing?.durationMinutes ??
+          LEGACY_UNTIMED_INTERVIEW_MINUTES,
       }
     : starter.choice;
 

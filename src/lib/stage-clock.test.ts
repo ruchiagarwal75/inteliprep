@@ -60,3 +60,25 @@ it("scales one-hour stage minimums and forces wrap-up with 10:40 remaining", () 
   expect(stageTimeGate(3, true, hour(49)).wrap).toBe(false);
   expect(stageTimeGate(3, true, hour(49 + 1 / 3)).wrap).toBe(true);
 });
+it.each([
+  [0, 240, 300],
+  [1, 240, 480],
+  [2, 420, 700],
+  [3, 300, 500],
+])(
+  "uses shared min/max pacing for stage %i in a new text mock",
+  (stage, min, max) => {
+    const timing = createInterviewTiming(30, start);
+    const at = (seconds: number) => ({
+      timing,
+      enteredAt: timing.startedAt,
+      now: start + seconds * 1000,
+    });
+    expect(stageTimeGate(stage, true, at(min - 1)).advance).toBe(false);
+    expect(stageTimeGate(stage, true, at(min)).advance).toBe(true);
+    expect(stageTimeGate(stage, false, at(max - 1)).advance).toBe(false);
+    expect(stageTimeGate(stage, false, at(max)).advance).toBe(true);
+    expect(stageTimeGate(stage, false, at(1559)).wrap).toBe(false);
+    expect(stageTimeGate(stage, false, at(1560)).wrap).toBe(true);
+  },
+);

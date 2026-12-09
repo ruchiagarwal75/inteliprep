@@ -1,4 +1,7 @@
-import { DESIGN_EXPLANATION_RULE } from "@/lib/scoring-copy";
+import {
+  DESIGN_EXPLANATION_RULE,
+  scoringMinimumInWords,
+} from "@/lib/scoring-copy";
 import type { Scorecard } from "@/lib/scorecard";
 import type { InterviewTiming } from "@/lib/interview-timer";
 import {
@@ -59,12 +62,8 @@ export function withSessionContext(
 
   const allowedSeconds = timing.durationMinutes * 60;
   const elapsedSeconds = scoringElapsedSeconds(timing, card.endedAt);
-  const limited = !scoringEligibility(
-    timing.durationMinutes,
-    elapsedSeconds,
-    answeredStageCount,
-    mode === "voice" ? 900 : undefined,
-  ).eligible;
+  const eligibility = scoringEligibility(elapsedSeconds, answeredStageCount);
+  const limited = !eligibility.eligible;
   return {
     ...card,
     areas: limited
@@ -76,14 +75,11 @@ export function withSessionContext(
       startedAt: timing.startedAt,
       elapsedSeconds,
       allowedSeconds,
-      ...(mode === "voice" ? { minimumSeconds: 900 } : {}),
+      minimumSeconds: eligibility.minimumSeconds,
       limited,
-      note:
-        limited && mode === "voice"
-          ? `Voice scores need at least 15 minutes. ${DESIGN_EXPLANATION_RULE}`
-          : limited
-            ? `Scores need at least a third of the interview time. ${DESIGN_EXPLANATION_RULE}`
-            : "Area feedback reflects the evidence provided during this session. Unexplored areas remain unassessed.",
+      note: limited
+        ? `${mode === "voice" ? "Voice scores" : "Scores"} need at least ${scoringMinimumInWords()}. ${DESIGN_EXPLANATION_RULE}`
+        : "Area feedback reflects the evidence provided during this session. Unexplored areas remain unassessed.",
     },
   };
 }

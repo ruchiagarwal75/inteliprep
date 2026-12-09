@@ -18,9 +18,9 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 it.each([
-  { durationMinutes: 45, elapsed: 300, reason: "too_short" },
-  { durationMinutes: 60, elapsed: 900, reason: "too_short" },
-  { durationMinutes: 45, elapsed: 1000, reason: "insufficient_stages" },
+  { durationMinutes: 30, elapsed: 300, reason: "too_short" },
+  { durationMinutes: 30, elapsed: 899, reason: "too_short" },
+  { durationMinutes: 30, elapsed: 900, reason: "insufficient_stages" },
 ])(
   "does not call OpenAI for an ineligible $durationMinutes minute session",
   async ({ durationMinutes, elapsed, reason }) => {

@@ -76,7 +76,7 @@ async function approve(problemId = "url-shortener", owner = user) {
 const selection = () => ({
   problemId: "url-shortener",
   level: "senior" as const,
-  durationMinutes: 45 as const,
+  durationMinutes: 30 as const,
   requestId: crypto.randomUUID(),
 });
 function create() {

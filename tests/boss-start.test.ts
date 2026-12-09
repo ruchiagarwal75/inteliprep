@@ -27,7 +27,7 @@ vi.mock("@/lib/reporting-db", () => ({
 const boss = {
   problemId: "enterprise-rag-assistant",
   level: "mid",
-  durationMinutes: 45,
+  durationMinutes: 30,
   launch: "rag_boss",
 };
 const post = (body: unknown) =>
@@ -52,7 +52,6 @@ it("blocks every non-boss selection for Free and checks Topic 9 on the server", 
     { launch: undefined },
     { level: "senior" },
     { level: "staff" },
-    { durationMinutes: 60 },
     { durationMinutes: 1 },
     { problemId: "url-shortener" },
   ]) {
@@ -62,6 +61,8 @@ it("blocks every non-boss selection for Free and checks Topic 9 on the server", 
       change.problemId ? "mock_unavailable" : "pro_required",
     );
   }
+  for (const durationMinutes of [45, 60])
+    expect((await post({ ...boss, durationMinutes })).status).toBe(400);
   const locked = await post(boss);
   expect(locked.status).toBe(403);
   expect((await locked.json()).code).toBe("boss_locked");
@@ -82,6 +83,10 @@ it("consumes one attempt at creation and coalesces simultaneous/retried requests
   const first = await responses[0].json(),
     second = await responses[1].json();
   originalId = first.sessionId;
+  expect(first.timing.durationMinutes).toBe(30);
+  const [attempt] =
+    await db.operator`select extract(epoch from (deadline_at - started_at))::integer as seconds from practice_game.boss_attempts where session_id=${originalId}`;
+  expect(attempt.seconds).toBe(1800);
   expect(second.sessionId).toBe(first.sessionId);
   expect(second.timing).toEqual(first.timing);
   const resumed = await resume(
@@ -203,7 +208,7 @@ it("does not use the free attempt if session publication fails", async () => {
         {
           ...boss,
           level: "mid",
-          durationMinutes: 45,
+          durationMinutes: 30,
           launch: "rag_boss",
           requestId: crypto.randomUUID(),
         },

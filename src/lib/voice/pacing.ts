@@ -1,34 +1,33 @@
 import { INTERVIEW_STAGE_NAMES } from "@/lib/interview-stage-names";
-export const VOICE_LEVEL_CONFIG = {
-  mid: {
-    durationMinutes: 30,
-    stages: [
-      { target: 240, min: 240, max: 300 },
-      { target: 360, min: 240, max: 480 },
-      { target: 560, min: 420, max: 700 },
-      { target: 400, min: 300, max: 500 },
-      { target: 240, min: 240, max: Infinity },
-    ],
-  },
-} as const;
+import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
+import {
+  createInterviewTiming,
+  type InterviewDuration,
+} from "@/lib/interview-timer";
+import { stageTimeGate } from "@/lib/stage-clock";
+
 export function voicePhaseTitle(index: number) {
   return INTERVIEW_STAGE_NAMES[index] ?? "Interview";
 }
 /** Soft gates run between finished candidate turns. The overall deadline stays fixed. */
 export function nextVoicePhase(
-  state: { phaseIndex: number; enteredAt: number; startedAt: number },
+  state: {
+    phaseIndex: number;
+    enteredAt: number;
+    startedAt: number;
+    durationMinutes?: InterviewDuration;
+  },
   ready: boolean,
   now = Date.now(),
 ) {
-  const phase = state.phaseIndex,
-    remaining =
-      state.startedAt + VOICE_LEVEL_CONFIG.mid.durationMinutes * 60000 - now;
-  if (remaining <= 240000) return 4;
-  if (phase >= 4) return phase;
-  const stage = VOICE_LEVEL_CONFIG.mid.stages[phase];
-  if (!stage) return phase;
-  const elapsed = (now - state.enteredAt) / 1000;
-  if (elapsed < stage.min) return phase;
-  if (ready || elapsed >= stage.max) return phase + 1;
-  return phase;
+  const gate = stageTimeGate(state.phaseIndex, ready, {
+    timing: createInterviewTiming(
+      state.durationMinutes ?? INTERVIEW_LEVEL_CONFIG.mid.durationMinutes,
+      state.startedAt,
+    ),
+    enteredAt: new Date(state.enteredAt).toISOString(),
+    level: "mid",
+    now,
+  });
+  return gate.wrap ? 4 : state.phaseIndex + Number(gate.advance);
 }

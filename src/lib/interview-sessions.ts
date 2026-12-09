@@ -36,6 +36,7 @@ export function interviewSessionCheckpoint(
       !session.ending &&
       stageTimeGate(session.phaseIndex, false, {
         timing: lease.timing,
+        level: session.level,
         enteredAt: session.phaseEnteredAt ?? lease.timing.startedAt,
       }).wrap
     ) {
@@ -149,6 +150,7 @@ export function acquireInterviewSession(
     },
     clock: {
       timing: lease.timing,
+      level: session.level,
       enteredAt: (session.phaseEnteredAt ??=
         session.phaseIndex === 0
           ? lease.timing.startedAt
@@ -166,7 +168,11 @@ export function acquireInterviewSession(
           !(
             state.phaseIndex === 4 &&
             Date.parse(lease.timing.deadlineAt) - Date.now() <=
-              interviewWrapUpSeconds(lease.timing.durationMinutes) * 1000
+              interviewWrapUpSeconds(
+                lease.timing.durationMinutes,
+                session.level,
+              ) *
+                1000
           ))
       )
         throw new Error("Interview stages may advance only one step");
