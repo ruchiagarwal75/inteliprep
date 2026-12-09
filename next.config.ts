@@ -33,7 +33,16 @@ const nextConfig: NextConfig = {
         : "tsconfig.json",
   },
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders() }];
+    const routes = [{ source: "/:path*", headers: securityHeaders() }];
+    if (process.env.VOICE_MOCK_ENABLED === "true") {
+      const headers = securityHeaders(true);
+      // Next uses the last matching value for each header.
+      routes.push(
+        { source: "/mock", headers },
+        { source: "/interview/:path+", headers },
+      );
+    }
+    return routes;
   },
   devIndicators: false,
   experimental: { serverSourceMaps: true },

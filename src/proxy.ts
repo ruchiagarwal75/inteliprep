@@ -1,9 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import {
-  pageContentSecurityPolicy,
-  securityHeaders,
-} from "@/lib/security-headers";
+import { pageContentSecurityPolicy } from "@/lib/security-headers";
 import {
   authCookieOptions,
   supabaseConfiguration,
@@ -61,10 +58,6 @@ export async function proxy(request: NextRequest) {
   }
   response.headers.set("Cache-Control", "private, no-store");
   response.headers.set("Content-Security-Policy", policy);
-  if (voice)
-    for (const header of securityHeaders(true))
-      if (header.key === "Permissions-Policy")
-        response.headers.set(header.key, header.value);
   return response;
 }
 

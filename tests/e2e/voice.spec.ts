@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Response } from "@playwright/test";
 import { signIn } from "./fixture-auth";
 import { mkdirSync } from "node:fs";
 import { drawBox } from "./whiteboard-layout-helpers";
@@ -247,6 +247,68 @@ async function mockCall(page: import("@playwright/test").Page) {
   });
   return turns;
 }
+test("voice entry and session reload allow the microphone in a fresh document", async ({
+  page,
+  context,
+}) => {
+  await signIn(context, "voiceQa");
+  await fakeDevices(page);
+  await mockCall(page);
+
+  async function expectMicrophoneAllowed(response: Response | null) {
+    expect(response?.ok()).toBe(true);
+    expect(await response?.headerValues("permissions-policy")).toEqual([
+      "camera=(), microphone=(self), geolocation=()",
+    ]);
+    expect(
+      await page.evaluate(() => {
+        const policy =
+          ("permissionsPolicy" in document && document.permissionsPolicy) ||
+          ("featurePolicy" in document && document.featurePolicy);
+        return (
+          policy != null &&
+          typeof policy === "object" &&
+          "allowsFeature" in policy &&
+          typeof policy.allowsFeature === "function" &&
+          policy.allowsFeature("microphone") === true
+        );
+      }),
+    ).toBe(true);
+  }
+
+  await expectMicrophoneAllowed(await page.goto("/mock"));
+  const [entry] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/interview/voice" &&
+        response.request().resourceType() === "document",
+    ),
+    page
+      .getByRole("link", { name: "Start 30 min voice interview (1 credit)" })
+      .click(),
+  ]);
+  await expect(page).toHaveURL("/interview/voice");
+  await expectMicrophoneAllowed(entry);
+
+  await page
+    .getByRole("button", { name: "Check microphone and connection" })
+    .click();
+  await page.getByRole("button", { name: "Play test sound" }).click();
+  await page
+    .getByRole("button", {
+      name: "Start voice interview (1 credit)",
+      exact: true,
+    })
+    .click();
+  await expect(page).toHaveURL(/\/interview\/[0-9a-f-]{36}$/u);
+  const sessionUrl = page.url();
+  await page.getByRole("button", { name: "End call", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Too short to score" }),
+  ).toBeVisible();
+  await expectMicrophoneAllowed(await page.reload());
+  await expect(page).toHaveURL(sessionUrl);
+});
 test("blocked mic cannot reach a credit request", async ({ page, context }) => {
   await signIn(context, "voiceQa");
   await fakeDevices(page, true);

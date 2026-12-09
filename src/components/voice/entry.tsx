@@ -1,5 +1,4 @@
 "use client";
-import Link from "next/link";
 import { useSyncExternalStore } from "react";
 import { voiceBrowserReady, VOICE_BROWSER_MESSAGE } from "@/lib/voice/browser";
 export function VoiceEntry({ balance }: { balance: number }) {
@@ -14,9 +13,10 @@ export function VoiceEntry({ balance }: { balance: number }) {
       <h3>RAG voice interview</h3>
       <p>Voice credits: {balance}</p>
       {supported ? (
-        <Link className="practice-primary" href="/interview/voice">
+        // eslint-disable-next-line @next/next/no-html-link-for-pages -- Microphone policy is set on document navigation.
+        <a className="practice-primary" href="/interview/voice">
           Start 30 min voice interview (1 credit)
-        </Link>
+        </a>
       ) : (
         <p>{VOICE_BROWSER_MESSAGE}</p>
       )}
