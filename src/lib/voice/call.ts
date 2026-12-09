@@ -6,6 +6,13 @@ import { VoiceIdleClock } from "./idle";
 
 const openingInstructions = `For this response only, greet the candidate in one short sentence and say this is a ${INTERVIEW_LEVEL_CONFIG.mid.durationMinutes} minute system design interview. Read the problem in plain words. Design an AI assistant that answers employee questions from internal documents, cites its sources, and only shows information each employee can access. Invite them to think out loud and use the whiteboard. End with "Where would you like to start?" Then wait. Keep the whole opening to about 45 words and under 20 seconds of speech.`;
 const typedReplyWaitMs = 1500;
+const bargeInWaitMs = 500;
+const overlapVolume = 0.3;
+
+type VoicePlayback = {
+  responseId?: string;
+  ducked?: { volume: number; timer: ReturnType<typeof setTimeout> };
+};
 
 export class VoiceCall {
   private sink?: (event: unknown) => void;
@@ -40,7 +47,10 @@ export class VoiceCall {
   private typedReplyTimer?: ReturnType<typeof setTimeout>;
   private responding = false;
   private openingRequested = false;
-  speaking = false;
+  private playback?: VoicePlayback;
+  get speaking() {
+    return this.playback !== undefined;
+  }
   private candidateSpeaking = false;
   constructor(
     readonly devices: VoiceDevices,
@@ -56,6 +66,10 @@ export class VoiceCall {
       try {
         const value: unknown = JSON.parse(String(event.data));
         if (value && typeof value === "object" && "type" in value) {
+          const responseId =
+            "response_id" in value && typeof value.response_id === "string"
+              ? value.response_id
+              : undefined;
           if (value.type === "response.created") {
             this.responding = true;
             if (!this.candidateSpeaking) {
@@ -65,23 +79,29 @@ export class VoiceCall {
           }
           if (value.type === "response.done") this.responding = false;
           if (value.type === "output_audio_buffer.started") {
-            this.speaking = true;
+            this.restorePlaybackVolume();
+            this.playback = { responseId };
+            if (this.candidateSpeaking) this.duckPlayback();
             this.resumeAudio();
           }
           if (
-            value.type === "output_audio_buffer.stopped" ||
-            value.type === "output_audio_buffer.cleared"
-          )
-            this.speaking = false;
+            (value.type === "output_audio_buffer.stopped" ||
+              value.type === "output_audio_buffer.cleared") &&
+            (!responseId ||
+              !this.playback?.responseId ||
+              this.playback.responseId === responseId)
+          ) {
+            this.restorePlaybackVolume();
+            this.playback = undefined;
+          }
           if (value.type === "input_audio_buffer.speech_started") {
             this.candidateSpeaking = true;
             clearTimeout(this.typedReplyTimer);
-            this.speaking = false;
-            devices.speaker.pause();
+            this.duckPlayback();
           }
           if (value.type === "input_audio_buffer.speech_stopped") {
             this.candidateSpeaking = false;
-            this.resumeAudio();
+            this.restorePlaybackVolume();
             if (this.pendingTyped && !this.finishing) {
               // Speech can already trigger a reply for the same conversation.
               clearTimeout(this.typedReplyTimer);
@@ -114,8 +134,40 @@ export class VoiceCall {
         .catch(() => this.emit({ type: "error" }));
     };
   }
+  private duckPlayback() {
+    const playback = this.playback;
+    if (
+      !playback ||
+      playback.ducked ||
+      this.muted ||
+      this.finishing ||
+      this.closed
+    )
+      return;
+    const volume = this.devices.speaker.volume;
+    this.devices.speaker.volume = volume * overlapVolume;
+    playback.ducked = {
+      volume,
+      timer: setTimeout(() => {
+        this.cancelOutput();
+        this.emit({ type: "voice.barge_in", response_id: playback.responseId });
+      }, bargeInWaitMs),
+    };
+  }
+  private restorePlaybackVolume() {
+    const playback = this.playback;
+    if (!playback?.ducked) return;
+    clearTimeout(playback.ducked.timer);
+    this.devices.speaker.volume = playback.ducked.volume;
+    playback.ducked = undefined;
+  }
   private resumeAudio() {
-    if (this.closed || this.finishing || this.candidateSpeaking) return;
+    if (
+      this.closed ||
+      this.finishing ||
+      (this.candidateSpeaking && !this.playback?.ducked && !this.muted)
+    )
+      return;
     void this.devices.speaker.play().catch(() => this.emit({ type: "error" }));
   }
   private emit(event: unknown) {
@@ -194,6 +246,7 @@ export class VoiceCall {
   }
   mute(value: boolean) {
     this.idle.mute(value);
+    if (value) this.restorePlaybackVolume();
     for (const track of this.devices.stream.getAudioTracks())
       track.enabled = !value;
   }
@@ -202,9 +255,7 @@ export class VoiceCall {
     this.finishing = true;
     clearTimeout(this.typedReplyTimer);
     this.mute(true);
-    this.devices.speaker.pause();
     this.cancelOutput();
-    this.speaking = false;
     this.send({
       type: "session.update",
       session: {
@@ -215,7 +266,7 @@ export class VoiceCall {
               type: "semantic_vad",
               eagerness: "low",
               create_response: false,
-              interrupt_response: true,
+              interrupt_response: false,
             },
           },
         },
@@ -225,7 +276,6 @@ export class VoiceCall {
       this.send({ type: "input_audio_buffer.commit" });
   }
   text(id: string, content: string) {
-    this.devices.speaker.pause();
     this.cancelOutput();
     this.send({
       type: "conversation.item.create",
@@ -240,8 +290,13 @@ export class VoiceCall {
     else this.requestResponse();
   }
   private cancelOutput() {
+    this.devices.speaker.pause();
+    const wasSpeaking = this.speaking;
+    this.restorePlaybackVolume();
+    this.playback = undefined;
     if (this.responding) this.send({ type: "response.cancel" });
-    if (this.speaking) this.send({ type: "output_audio_buffer.clear" });
+    // For WebRTC, clearing the buffer truncates the item at the provider's playback position.
+    if (wasSpeaking) this.send({ type: "output_audio_buffer.clear" });
   }
   fail() {
     this.emit({ type: "voice.disconnected" });
@@ -267,6 +322,7 @@ export class VoiceCall {
     this.closed = true;
     clearTimeout(this.disposeTimer);
     clearTimeout(this.typedReplyTimer);
+    this.restorePlaybackVolume();
     this.devices.close();
   }
   async end(reason: VoiceEndReason) {

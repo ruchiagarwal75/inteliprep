@@ -135,7 +135,13 @@ it("sets all configuration on the server and never returns a provider key or cal
     output_modalities: ["audio"],
     audio: {
       input: {
-        turn_detection: { type: "semantic_vad", eagerness: "low" },
+        noise_reduction: { type: "near_field" },
+        turn_detection: {
+          type: "semantic_vad",
+          eagerness: "low",
+          create_response: true,
+          interrupt_response: false,
+        },
         transcription: { model: "gpt-4o-mini-transcribe", language: "en" },
       },
       output: { voice: "marin" },

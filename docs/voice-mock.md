@@ -66,9 +66,10 @@ The official docs were reachable during implementation:
   the provider call ID and returns only the SDP answer and public mock state.
   The browser receives no OpenAI key. See [WebRTC setup](https://developers.openai.com/api/docs/guides/realtime-webrtc).
 - Semantic VAD uses `eagerness: low`, `create_response: true` and
-  `interrupt_response: true`. Mute disables response creation and cancels output.
-  Semantic VAD estimates when a turn ends; it cannot guarantee perfect handling
-  of every pause. See [VAD configuration](https://developers.openai.com/api/docs/guides/realtime-vad).
+  `interrupt_response: false`. Headset noise reduction uses
+  `audio.input.noise_reduction.type: near_field`. See
+  [VAD configuration](https://developers.openai.com/api/docs/guides/realtime-vad)
+  and [call configuration](https://developers.openai.com/api/reference/resources/realtime/subresources/calls/methods/create).
 - Input transcription supports Whisper and GPT transcription models. This
   implementation uses `gpt-4o-mini-transcribe`, English and the approved technical
   vocabulary prompt. Transcription arrives asynchronously and can differ from
@@ -79,11 +80,13 @@ The official docs were reachable during implementation:
   when the available input context fills. Truncation and edits can reduce cache
   hits. Shardling leaves provider truncation at its default. See
   [Realtime cost and truncation](https://developers.openai.com/api/docs/guides/realtime-costs).
-- WebRTC handles server-side interruption and removal of unplayed audio. The
-  browser immediately pauses playback when candidate speech starts. The API does
-  not provide reliable word alignment for a heard prefix, so the approved adapter
-  saves an interruption placeholder and excludes that whole uncertain interviewer
-  turn from grading. See [interruptions](https://developers.openai.com/api/docs/guides/realtime-conversations).
+- When speech overlaps an interviewer reply, the browser lowers playback to
+  30% of its previous volume. A speech-stop event within 500 ms restores the
+  volume. Otherwise, the browser pauses playback, cancels any active generation
+  and clears the WebRTC buffer. Clearing the buffer truncates the provider's
+  unplayed audio. The saved transcript uses an interruption placeholder because
+  the provider cannot align the heard audio precisely to words. See
+  [interruptions](https://developers.openai.com/api/docs/guides/realtime-conversations#interruption-and-truncation).
 - OpenAI lists default Realtime abuse-monitoring retention as 30 days, subject
   to policy exceptions and approved project controls. API data is not used for
   training by default. Shardling records no audio and does not claim that OpenAI

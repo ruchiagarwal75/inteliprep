@@ -14,8 +14,12 @@ it("waits for playback, excludes unheard words on interruption and ignores the l
       transcript: "Heard words followed by unheard secret words.",
     }).turns,
   ).toEqual([]);
+  expect(
+    transcript.accept({ type: "input_audio_buffer.speech_started" }).turns,
+  ).toEqual([]);
   const interrupted = transcript.accept({
-    type: "input_audio_buffer.speech_started",
+    type: "voice.barge_in",
+    response_id: "response-1",
   }).turns;
   expect(interrupted).toHaveLength(1);
   expect(interrupted[0]).toMatchObject({

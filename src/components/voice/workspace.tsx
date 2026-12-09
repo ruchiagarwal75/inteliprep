@@ -380,18 +380,18 @@ export function VoiceWorkspace({
               "A usage estimate could not be saved. Your credit charge is unchanged.",
             ),
           );
-        if (result.type === "output_audio_buffer.started") setSpeaking(true);
         if (result.transcriptionUsage)
           void post("transcription-usage", result.transcriptionUsage).catch(
             () =>
               setError("A transcription usage estimate could not be saved."),
           );
         if (
+          result.type === "output_audio_buffer.started" ||
           result.type === "output_audio_buffer.stopped" ||
           result.type === "output_audio_buffer.cleared" ||
-          result.type === "input_audio_buffer.speech_started"
+          result.type === "voice.barge_in"
         )
-          setSpeaking(false);
+          setSpeaking(call?.speaking ?? false);
         const disconnected =
           event &&
           typeof event === "object" &&

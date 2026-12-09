@@ -80,7 +80,10 @@ async function fakeDevices(
               type: "conversation.item.created",
               item: { id, role: "assistant" },
             });
-            this.emit({ type: "output_audio_buffer.started" });
+            this.emit({
+              type: "output_audio_buffer.started",
+              response_id: responseId,
+            });
             this.emit({
               type: "response.output_audio_transcript.done",
               item_id: id,
@@ -364,6 +367,7 @@ test("mocked call supports typing, mute, interruption, board saving and the exis
   await signIn(context, "voiceQa");
   await fakeDevices(page);
   const turns = await mockCall(page);
+  await page.clock.install();
   await page.goto("/mock");
   await page
     .getByRole("link", { name: "Start 30 min voice interview (1 credit)" })
@@ -398,7 +402,10 @@ test("mocked call supports typing, mute, interruption, board saving and the exis
       type: "conversation.item.created",
       item: { id: "mute-reply", role: "assistant" },
     });
-    window.voiceTest.emit({ type: "output_audio_buffer.started" });
+    window.voiceTest.emit({
+      type: "output_audio_buffer.started",
+      response_id: "mute-response",
+    });
     window.voiceTest.emit({
       type: "response.output_audio_transcript.done",
       item_id: "mute-reply",
@@ -475,20 +482,80 @@ test("mocked call supports typing, mute, interruption, board saving and the exis
     },
   });
   expect(responseCreates.slice(1)).toEqual([{ type: "response.create" }]);
-  await page.evaluate(() => {
-    window.voiceTest.emit({
-      type: "conversation.item.created",
+  const quietOverlap = await page.evaluate(() => {
+    const { emit, commands, speaker } = window.voiceTest;
+    if (!speaker) throw Error("Mock speaker missing");
+    speaker.volume = 0.8;
+    emit({ type: "response.created" });
+    emit({
+      type: "response.output_item.added",
+      response_id: "interrupt-response",
       item: { id: "interrupted", role: "assistant" },
     });
-    window.voiceTest.emit({
-      type: "response.output_audio_transcript.done",
+    emit({
+      type: "output_audio_buffer.started",
+      response_id: "interrupt-response",
+    });
+    emit({
+      type: "response.output_audio_transcript.delta",
       item_id: "interrupted",
       response_id: "interrupt-response",
-      transcript: "These words were never heard.",
+      delta: "These words were never heard.",
     });
-    window.voiceTest.emit({ type: "input_audio_buffer.speech_started" });
+    const commandOffset = commands.length;
+    emit({ type: "input_audio_buffer.speech_started" });
+    setTimeout(() => emit({ type: "input_audio_buffer.speech_stopped" }), 200);
+    return {
+      commandOffset,
+      volume: speaker.volume,
+      playing: window.voiceTest.playing,
+    };
+  });
+  expect(quietOverlap.volume).toBeCloseTo(0.24);
+  expect(quietOverlap.playing).toBe(true);
+  await page.clock.runFor(550);
+  expect(
+    await page.evaluate(
+      (offset) => ({
+        volume: window.voiceTest.speaker?.volume,
+        playing: window.voiceTest.playing,
+        commands: window.voiceTest.commands.slice(offset),
+      }),
+      quietOverlap.commandOffset,
+    ),
+  ).toEqual({ volume: 0.8, playing: true, commands: [] });
+  expect(turns.some((turn) => turn.interrupted === true)).toBe(false);
+
+  await page.evaluate(() =>
+    window.voiceTest.emit({ type: "input_audio_buffer.speech_started" }),
+  );
+  await page.clock.runFor(510);
+  expect(
+    await page.evaluate(
+      (offset) => ({
+        volume: window.voiceTest.speaker?.volume,
+        playing: window.voiceTest.playing,
+        commands: window.voiceTest.commands.slice(offset),
+      }),
+      quietOverlap.commandOffset,
+    ),
+  ).toEqual({
+    volume: 0.8,
+    playing: false,
+    commands: [
+      { type: "response.cancel" },
+      { type: "output_audio_buffer.clear" },
+    ],
+  });
+  await page.evaluate(() => {
+    window.voiceTest.emit({ type: "response.done" });
+    window.voiceTest.emit({
+      type: "output_audio_buffer.cleared",
+      response_id: "interrupt-response",
+    });
     window.voiceTest.emit({ type: "input_audio_buffer.speech_stopped" });
   });
+  expect(await page.evaluate(() => window.voiceTest.playing)).toBe(false);
   await expect
     .poll(() => turns.some((turn) => turn.interrupted === true))
     .toBe(true);

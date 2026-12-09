@@ -41,6 +41,7 @@ export function voiceSessionConfiguration() {
     instructions: voiceInstructions(),
     audio: {
       input: {
+        noise_reduction: { type: "near_field" },
         transcription: {
           model: "gpt-4o-mini-transcribe",
           language: "en",
@@ -51,7 +52,7 @@ export function voiceSessionConfiguration() {
           type: "semantic_vad",
           eagerness: "low",
           create_response: true,
-          interrupt_response: true,
+          interrupt_response: false,
         },
       },
       output: { voice },

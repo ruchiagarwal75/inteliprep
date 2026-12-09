@@ -200,11 +200,12 @@ export class VoiceTranscript {
         .join("\n\n"),
     );
   }
-  interrupt() {
+  interrupt(responseId?: string) {
     const finished: VoiceTurn[] = [];
-    const item = this.activeAssistant
-      ? this.items.get(this.activeAssistant)
-      : undefined;
+    const id = responseId
+      ? this.responses.get(responseId)
+      : this.activeAssistant;
+    const item = id ? this.items.get(id) : undefined;
     if (item && !item.played) {
       item.interrupted = true;
       item.done = true;
@@ -244,7 +245,10 @@ export class VoiceTranscript {
       (event.item.role === "assistant" || event.item.role === "user")
     ) {
       const item = this.item(event.item.id, event.item.role);
-      if (item.role === "assistant") this.activeAssistant = item.id;
+      if (item.role === "assistant") {
+        this.activeAssistant = item.id;
+        if (event.response_id) this.responses.set(event.response_id, item.id);
+      }
     }
     if (
       id &&
@@ -286,10 +290,10 @@ export class VoiceTranscript {
       }
     }
     if (
-      event.type === "input_audio_buffer.speech_started" ||
+      event.type === "voice.barge_in" ||
       event.type === "output_audio_buffer.cleared"
     )
-      turns.push(...this.interrupt());
+      turns.push(...this.interrupt(event.response_id));
     if (
       id &&
       event.type === "conversation.item.input_audio_transcription.failed"
