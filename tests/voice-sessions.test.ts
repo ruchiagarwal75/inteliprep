@@ -30,6 +30,14 @@ import {
 let db: Awaited<ReturnType<typeof startPlayPostgres>>,
   calls = 0;
 const provider = vi.fn();
+const afterResponse: (() => Promise<void>)[] = [];
+vi.mock("next/server", async (original) => ({
+  ...(await original<typeof import("next/server")>()),
+  after: (work: () => Promise<void>) => afterResponse.push(work),
+}));
+async function finishResponse() {
+  await Promise.all(afterResponse.splice(0).map((work) => work()));
+}
 vi.mock("@/lib/reporting-db", () => ({
   reportingDb: () => db.runtime,
   reportingConfigured: () => false,
@@ -68,6 +76,7 @@ beforeAll(async () => {
   await applyVoiceMigrations(db.operator);
 }, 30000);
 beforeEach(async () => {
+  afterResponse.length = 0;
   vi.stubEnv("VERCEL_ENV", "test");
   vi.stubEnv("VOICE_MOCK_ENABLED", "true");
   vi.stubEnv("OPENAI_VOICE_API_KEY", "synthetic-voice-key");
@@ -351,23 +360,77 @@ it("preserves completed turns in event order, excludes interrupted replies and r
   vi.mocked(requireCandidateIdentity).mockResolvedValueOnce(other);
   expect((await send(id, "end", { reason: "client_error" })).status).toBe(404);
 });
-it("retains failed provider hangups for the next cron attempt and protects the cron route", async () => {
+it("commits /end before hangup, keeps a timeout due, and clears it when cleanup finds the call already ended", async () => {
   await grant();
   const id = crypto.randomUUID();
   await begin(id);
-  provider.mockResolvedValue(new Response("", { status: 503 }));
-  await send(id, "end", { reason: "user_end" });
+  const log = vi.spyOn(console, "info").mockImplementation(() => {});
+  const providerCalls = provider.mock.calls.length;
+  provider.mockRejectedValueOnce(
+    new DOMException(
+      "synthetic-voice-key raw provider details",
+      "TimeoutError",
+    ),
+  );
+  const end = await send(id, "end", { reason: "user_end" });
+  expect(end.status).toBe(200);
+  expect(await end.json()).toMatchObject({ state: "ending" });
+  expect(provider).toHaveBeenCalledTimes(providerCalls);
+  expect(afterResponse).toHaveLength(1);
+  expect((await send(id, "end", { reason: "user_end" })).status).toBe(200);
+  expect(afterResponse).toHaveLength(1);
+  await finishResponse();
+  expect(log).toHaveBeenCalledWith(
+    JSON.stringify({
+      event: "voice_hangup",
+      status: null,
+      errorType: "timeout",
+    }),
+  );
+  expect(log.mock.calls.flat().join(" ")).not.toMatch(
+    /synthetic-voice-key|raw provider details/,
+  );
+  log.mockRestore();
   const [pending] =
-    await db.operator`select hangup_due from interview_admin.voice_sessions where mock_id=${id}`;
-  expect(pending.hangup_due).toBe(true);
+    await db.operator`select call_id,hangup_due,hangup_at from interview_admin.voice_sessions where mock_id=${id}`;
+  expect(pending).toMatchObject({ hangup_due: true, hangup_at: null });
+  expect(provider).toHaveBeenLastCalledWith(
+    `https://api.openai.com/v1/realtime/calls/${pending.call_id}/hangup`,
+    expect.objectContaining({ method: "POST" }),
+  );
+  provider.mockResolvedValue(new Response("", { status: 503 }));
   expect((await cleanup()).status).toBe(503);
-  provider.mockResolvedValue(new Response(null, { status: 204 }));
+  provider.mockResolvedValueOnce(
+    Response.json(
+      { error: { message: "Call already ended." } },
+      { status: 409 },
+    ),
+  );
   expect((await cleanup()).status).toBe(200);
+  const [closed] =
+    await db.operator`select hangup_due,hangup_at,end_reason from interview_admin.voice_sessions where mock_id=${id}`;
+  expect(closed).toMatchObject({ hangup_due: false, end_reason: "user_end" });
+  expect(closed.hangup_at).not.toBeNull();
   expect(
     (await cron(new Request("http://localhost/api/cron/voice-sessions")))
       .status,
   ).toBe(401);
 });
+it.each([404, 410])(
+  "clears the pending hangup when OpenAI returns %s for a closed peer",
+  async (status) => {
+    await grant();
+    const id = crypto.randomUUID();
+    await begin(id);
+    provider.mockResolvedValueOnce(new Response(null, { status }));
+    expect((await send(id, "end", { reason: "user_end" })).status).toBe(200);
+    await finishResponse();
+    const [row] =
+      await db.operator`select hangup_due,hangup_at from interview_admin.voice_sessions where mock_id=${id}`;
+    expect(row.hangup_due).toBe(false);
+    expect(row.hangup_at).not.toBeNull();
+  },
+);
 it("warns at 180, saves 200 voice turns and hangs up at the cap without a refund", async () => {
   await grant();
   const id = crypto.randomUUID();
@@ -389,6 +452,7 @@ it("warns at 180, saves 200 voice turns and hangs up at the cap without a refund
   expect(
     await withPlayer(user, (sql) => voiceMessages(sql, user, id)),
   ).toHaveLength(200);
+  await finishResponse();
   const [row] =
     await db.operator`select end_reason,voice_ended_at,hangup_at from interview_admin.voice_sessions where mock_id=${id}`;
   expect(row.end_reason).toBe("transcript_limit");

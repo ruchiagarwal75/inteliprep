@@ -97,20 +97,75 @@ export async function createVoiceCall(sdp: string) {
   return { answer, callId: match[1] };
 }
 export async function hangupVoiceCall(callId: string) {
-  if (
-    !/^rtc_[A-Za-z0-9_-]+$/u.test(callId) ||
-    !process.env.OPENAI_VOICE_API_KEY
-  )
+  const key = process.env.OPENAI_VOICE_API_KEY;
+  if (!/^rtc_[A-Za-z0-9_-]+$/u.test(callId) || !key) {
+    logHangup(null, "configuration_error");
     throw new ApiRequestError("Voice shutdown is unavailable.", 503);
-  const response = await fetch(
-    `https://api.openai.com/v1/realtime/calls/${callId}/hangup`,
-    {
-      method: "POST",
-      headers: { Authorization: `Bearer ${process.env.OPENAI_VOICE_API_KEY}` },
-      signal: AbortSignal.timeout(5000),
-      redirect: "error",
-    },
-  );
-  if (!response.ok && response.status !== 404 && response.status !== 410)
+  }
+  const signal = AbortSignal.timeout(5000);
+  let response: Response;
+  try {
+    // Use the call ID from the WebRTC setup response's Location header.
+    response = await fetch(
+      `https://api.openai.com/v1/realtime/calls/${callId}/hangup`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}` },
+        signal,
+        redirect: "error",
+      },
+    );
+  } catch (cause) {
+    logHangup(
+      null,
+      signal.aborted ||
+        (cause instanceof Error && cause.name === "TimeoutError")
+        ? "timeout"
+        : "network_error",
+    );
     throw new ApiRequestError("Voice shutdown will be retried.", 503);
+  }
+  if (response.ok) {
+    void response.body?.cancel().catch(() => {});
+    logHangup(response.status, null);
+    return;
+  }
+  const alreadyEnded = await isAlreadyEnded(response);
+  void response.body?.cancel().catch(() => {});
+  logHangup(response.status, alreadyEnded ? "already_ended" : "http_error");
+  if (!alreadyEnded)
+    throw new ApiRequestError("Voice shutdown will be retried.", 503);
+}
+
+const hangupError = z.object({
+  error: z.object({
+    code: z.string().nullish(),
+    message: z.string().optional(),
+  }),
+});
+async function isAlreadyEnded(response: Response) {
+  if (response.status === 404 || response.status === 410) return true;
+  if (![400, 409, 422].includes(response.status)) return false;
+  const parsed = hangupError.safeParse(await response.json().catch(() => null));
+  if (!parsed.success) return false;
+  const { code, message } = parsed.data.error;
+  return (
+    code === "call_already_ended" ||
+    /^(?:the )?call (?:(?:has|is) )?already (?:been )?ended[.!]?$/iu.test(
+      message?.trim() ?? "",
+    )
+  );
+}
+
+function logHangup(
+  status: number | null,
+  errorType:
+    | "configuration_error"
+    | "timeout"
+    | "network_error"
+    | "already_ended"
+    | "http_error"
+    | null,
+) {
+  console.info(JSON.stringify({ event: "voice_hangup", status, errorType }));
 }

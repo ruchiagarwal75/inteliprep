@@ -1,4 +1,5 @@
 import "server-only";
+import { after } from "next/server";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { withPlayer, type PlayTransaction } from "@/lib/play/database";
@@ -164,7 +165,7 @@ export async function stopVoiceSession(
   reason: EndReason,
   hungUp = false,
 ) {
-  const row = await withPlayer(userId, async (sql) => {
+  const { row, callToHangUp } = await withPlayer(userId, async (sql) => {
     const previous = await ownedVoiceSession(sql, userId, id);
     if (!previous.voice_ended_at) {
       const early =
@@ -197,20 +198,25 @@ export async function stopVoiceSession(
     }
     if (hungUp)
       await sql`update interview_admin.voice_sessions set hangup_at=coalesce(hangup_at,now()),hangup_due=false where mock_id=${id}`;
-    return ownedVoiceSession(sql, userId, id);
+    const row = await ownedVoiceSession(sql, userId, id);
+    return {
+      row,
+      callToHangUp: !hungUp && !previous.voice_ended_at ? row.call_id : null,
+    };
   });
-  if (row.call_id && !hungUp) {
-    try {
-      await hangupVoiceCall(row.call_id);
-      await withPlayer(
-        userId,
-        (sql) =>
-          sql`update interview_admin.voice_sessions set hangup_at=coalesce(hangup_at,now()),hangup_due=false where mock_id=${id}`,
-      );
-    } catch {
-      /* A scheduled retry keeps the provider call ID until shutdown succeeds. */
-    }
-  }
+  if (callToHangUp)
+    after(async () => {
+      try {
+        await hangupVoiceCall(callToHangUp);
+        await withPlayer(
+          userId,
+          (sql) =>
+            sql`update interview_admin.voice_sessions set hangup_at=coalesce(hangup_at,now()),hangup_due=false where mock_id=${id}`,
+        );
+      } catch {
+        // Cleanup retries the persisted job if either the hangup or its update fails.
+      }
+    });
   return publicVoiceSession(row);
 }
 export async function voiceMessages(
