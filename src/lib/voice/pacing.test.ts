@@ -48,6 +48,28 @@ it("keeps voice instructions stable and lean, derives facts without including ru
     getProblem("enterprise-rag-assistant")?.levels.mid.openingMessage,
   ).toBe(original);
 });
+it("lets the voice candidate lead clarification and grounds later probes in their own design", () => {
+  const prompt = voiceInstructions();
+  for (const rule of [
+    "The candidate drives clarification.",
+    "During clarification, answer only what they ask, briefly, using configured facts.",
+    "If a detail is unspecified, say so and let them make an assumption.",
+    "never suggest what to ask about",
+    "unless the candidate raised them first",
+    'wait or say "Take your time."',
+    '"Up to you. What would you like to know?"',
+    "If they start designing without clarifying, let them proceed.",
+    "Missing clarification is graded later.",
+    "ask about choices the candidate has already described",
+    "only as a private checklist for topics they already raised",
+    "Never announce the checklist or introduce an unmentioned topic or component.",
+  ])
+    expect(prompt).toContain(rule);
+  expect(prompt).not.toMatch(
+    /Clarify the problem first|Explore their end-to-end path/u,
+  );
+  expect(prompt.match(/^.* Bad\. ".*" Good\. ".*"$/gmu)).toHaveLength(3);
+});
 it("uses the new prompt without enabling Phase B tools or varying the stable session configuration", () => {
   vi.stubEnv("OPENAI_VOICE_API_KEY", "synthetic");
   vi.stubEnv("CRON_SECRET", "synthetic-cron-secret-for-voice-tests");

@@ -4,7 +4,7 @@ import { voiceStartResult, type VoiceEndReason } from "./protocol";
 import { VoiceIdleClock } from "./idle";
 
 const openingInstructions =
-  "For this response only, greet the candidate in one short sentence, say this is a 30 minute system design interview, then read the problem in plain words: design an AI assistant that answers employee questions from internal documents, cites its sources, and only shows information each employee can access. Invite them to think out loud and use the whiteboard. Ask what they would clarify first, then wait. Keep the whole opening to about 45 words and under 20 seconds of speech.";
+  'For this response only, greet the candidate in one short sentence and say this is a 30 minute system design interview. Read the problem in plain words. Design an AI assistant that answers employee questions from internal documents, cites its sources, and only shows information each employee can access. Invite them to think out loud and use the whiteboard. End with "Where would you like to start?" Then wait. Keep the whole opening to about 45 words and under 20 seconds of speech.';
 const typedReplyWaitMs = 1500;
 
 export class VoiceCall {

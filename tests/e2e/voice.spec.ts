@@ -87,7 +87,7 @@ async function fakeDevices(
               response_id: responseId,
               transcript:
                 this.number === 1
-                  ? "What would you clarify before starting your design?"
+                  ? "Where would you like to start?"
                   : "How would you test permission changes?",
             });
             this.emit({
@@ -385,7 +385,7 @@ test("mocked call supports typing, mute, interruption, board saving and the exis
     page.getByRole("button", { name: "End call", exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByText("What would you clarify before starting your design?", {
+    page.getByText("Where would you like to start?", {
       exact: true,
     }),
   ).toBeVisible();
@@ -470,7 +470,7 @@ test("mocked call supports typing, mute, interruption, board saving and the exis
     type: "response.create",
     response: {
       instructions: expect.stringMatching(
-        /greet the candidate.*30 minute system design interview.*internal documents.*cites its sources.*each employee can access.*think out loud.*whiteboard.*clarify first.*under 20 seconds/,
+        /greet the candidate.*30 minute system design interview.*internal documents.*cites its sources.*each employee can access.*think out loud.*whiteboard.*End with "Where would you like to start\?".*under 20 seconds/,
       ),
     },
   });
@@ -583,7 +583,7 @@ test("typed answers during speech get a reply when the provider does not start o
     })
     .click();
   await expect(
-    page.getByText("What would you clarify before starting your design?", {
+    page.getByText("Where would you like to start?", {
       exact: true,
     }),
   ).toBeVisible();
