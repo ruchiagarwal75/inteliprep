@@ -31,8 +31,8 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("streamInterviewerReply", () => {
-  it("sends Sol interviewer requests with low reasoning and no sampling parameters", async () => {
-    vi.stubEnv("OPENAI_MODEL", "gpt-6.1-sol");
+  it("sends the default Sol interviewer request with low reasoning and explicit caching", async () => {
+    vi.stubEnv("OPENAI_MODEL", "");
     vi.stubEnv("OPENAI_INTERVIEW_REASONING_EFFORT", "low");
     for await (const chunk of streamInterviewerReply(
       [{ role: "user", content: "The API writes to storage." }],
@@ -42,9 +42,10 @@ describe("streamInterviewerReply", () => {
       expect(chunk).toBeTruthy();
     const request = mocks.create.mock.calls[0][0];
     expect(request).toMatchObject({
-      model: "gpt-6.1-sol",
+      model: "gpt-6.2-sol",
       reasoning: { effort: "low" },
       max_output_tokens: 4_096,
+      prompt_cache_options: { mode: "explicit", ttl: "30m" },
       stream: true,
     });
     expect(request).not.toHaveProperty("temperature");

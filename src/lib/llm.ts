@@ -56,6 +56,7 @@ import {
   EXPLANATION_WAIT_REPLY,
 } from "@/lib/drawing-reply";
 
+import { isModernInterviewModel } from "@/lib/interview-model";
 import { modelSettings } from "@/lib/model-settings";
 import { reviewQuestion } from "@/lib/review-question";
 import { requestedReviewTopic } from "@/lib/review-probes";
@@ -165,9 +166,7 @@ async function* rawInterviewerReply(
   const requirementProposal = Boolean(
     latestCandidate && isRequirementProposal(latestCandidate.content),
   );
-  const modernModel = /^gpt-6\.1-(?:sol|terra)(?:-|$)/u.test(
-    modelSettings("reply").model,
-  );
+  const modernModel = isModernInterviewModel(modelSettings("reply").model);
   const clarification =
     interview &&
     latestCandidate &&

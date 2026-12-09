@@ -59,6 +59,12 @@ export function aiModelRate(model: string, configuredRates?: string) {
               cacheWrite: 2.5,
               output: 10,
             },
+            "gpt-6.2-sol": {
+              input: 2,
+              cached: 0.1,
+              cacheWrite: 2.5,
+              output: 10,
+            },
             "gpt-4o": { input: 2.5, cached: 1.25, output: 10 },
             "gpt-4o-2024-08-06": { input: 2.5, cached: 1.25, output: 10 },
             "gpt-4o-2024-11-20": { input: 2.5, cached: 1.25, output: 10 },

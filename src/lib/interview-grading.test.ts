@@ -11,9 +11,9 @@ import {
 } from "@/lib/fixtures/scorecard-test";
 
 const mocks = vi.hoisted(() => ({ create: vi.fn() }));
-vi.mock("@/lib/openai-client", () => ({
+vi.mock("@/lib/openai-client", async (original) => ({
+  ...(await original<typeof import("@/lib/openai-client")>()),
   createOpenAIClient: () => ({ responses: { create: mocks.create } }),
-  interviewerModel: () => "test-model",
 }));
 const selected = getProblem("single-server-scaling");
 if (!selected) throw new Error("Missing problem");
@@ -23,24 +23,30 @@ const response = () => ({
   output_text: JSON.stringify(gradingAssessmentFixture()),
 });
 beforeEach(() => {
+  vi.stubEnv("OPENAI_MODEL", "test-model");
+  vi.stubEnv("OPENAI_SCORECARD_MODEL", "");
   mocks.create.mockReset().mockResolvedValue(response());
 });
 afterEach(() => vi.unstubAllEnvs());
 
 describe("separate end-of-interview grading", () => {
-  it("uses the separate Sol grader with bounded low reasoning and structured output", async () => {
-    vi.stubEnv("OPENAI_SCORECARD_MODEL", "gpt-6.1-sol");
-    vi.stubEnv("OPENAI_SCORECARD_REASONING_EFFORT", "high");
-    await gradeInterview(problem, "mid", gradingSnapshot, endedAtFixture);
-    const request = mocks.create.mock.calls[0][0];
-    expect(request).toMatchObject({
-      model: "gpt-6.1-sol",
-      reasoning: { effort: "low" },
-      max_output_tokens: 16_000,
-      text: { format: { type: "json_schema", strict: true } },
-    });
-    expect(request).not.toHaveProperty("temperature");
-  });
+  it.each(["gpt-6.2-sol", "gpt-6.1-sol"])(
+    "grades with %s using bounded low reasoning and structured output",
+    async (model) => {
+      vi.stubEnv("OPENAI_MODEL", "");
+      if (model === "gpt-6.1-sol") vi.stubEnv("OPENAI_SCORECARD_MODEL", model);
+      vi.stubEnv("OPENAI_SCORECARD_REASONING_EFFORT", "high");
+      await gradeInterview(problem, "mid", gradingSnapshot, endedAtFixture);
+      const request = mocks.create.mock.calls[0][0];
+      expect(request).toMatchObject({
+        model,
+        reasoning: { effort: "low" },
+        max_output_tokens: 16_000,
+        text: { format: { type: "json_schema", strict: true } },
+      });
+      expect(request).not.toHaveProperty("temperature");
+    },
+  );
   it("returns insufficient evidence for an unexplained drawing even when the provider is unavailable", async () => {
     mocks.create.mockRejectedValue(new Error("Offline"));
     const card = await gradeInterview(

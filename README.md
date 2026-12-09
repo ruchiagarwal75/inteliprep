@@ -36,14 +36,11 @@ npm ci
 cp .env.example .env.local
 ```
 
-Set `OPENAI_KEY` in `.env.local` to a server API key. `.env.example` selects
-`gpt-6.1-terra` for interactive calls and `gpt-6.1-sol` for scorecards after a
-latency comparison. The compatibility fallback when `OPENAI_MODEL` is unset
-remains `gpt-6.1-sol`. Interview replies, stage checks, and follow-up reviews use
-`OPENAI_INTERVIEW_REASONING_EFFORT=low`; scorecards use
-`OPENAI_SCORECARD_REASONING_EFFORT=high`. `OPENAI_SCORECARD_MODEL` optionally
-selects a separate grader and otherwise uses `OPENAI_MODEL`. Reasoning settings
-support low, medium, high, xhigh, and max for Sol; Terra also supports none.
+Set `OPENAI_KEY` in `.env.local` to a server API key. The text interviewer and
+scorecard default to `gpt-6.2-sol` with low reasoning. `OPENAI_MODEL` overrides
+the interviewer model, and `OPENAI_SCORECARD_MODEL` overrides the scorecard
+model. A blank scorecard override inherits the interviewer model. To roll
+back both models, set both variables to `gpt-6.1-sol`.
 Set a stable
 `INTERVIEW_RESUME_SECRET` of at least 32 characters;
 generate one locally with `openssl rand -hex 32`. Keep credentials out of source
@@ -131,7 +128,7 @@ coverage, exclusions, debugging references and cost estimates are documented in
 [docs/admin.md](docs/admin.md). Configure the exact server-only `ADMIN_USER_ID` and
 `SUPABASE_REPORTING_CONNECTION_STRING`. Keep the privileged `SUPABASE_CONNECTION_STRING` for `npm run db:admin` only; see the restricted-role setup in the admin guide.
 
-Interviewer requests use a stable explicitly cached problem/rubric prefix, a bounded summary of older turns and the latest eight messages. The full verified transcript remains authoritative for scoring and question memory. Turn logs record latency, token usage, cache reads and reasoning tokens without candidate answers. Local settings use `OPENAI_MODEL=gpt-6.1-terra` with `OPENAI_INTERVIEW_REASONING_EFFORT=low`; grading stays `gpt-6.1-sol` / `high`. Configure the same overrides in Preview before deploying to use them there. Grading has a 120-second provider deadline, a 135-second client deadline and a 150-second route budget.
+Interviewer requests use a stable explicitly cached problem/rubric prefix, a bounded summary of older turns and the latest eight messages. The full verified transcript remains authoritative for scoring and question memory. Turn logs record latency, token usage, cache reads and reasoning tokens without candidate answers. Grading has a 120-second provider deadline, a 135-second client deadline and a 150-second route budget.
 
 The Brief sends one POST per Start click with an account-scoped client request UUID, retained across failed requests and Brief refreshes. The server replays that UUID for two hours with the original start/deadline. In the private beta, publishing the transcript, replay response and new-session quota is atomic in Redis; retries do not consume start quota. Clients predating request IDs still work but cannot deduplicate an ambiguous retry.
 
