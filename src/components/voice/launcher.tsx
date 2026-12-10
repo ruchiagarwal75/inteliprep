@@ -54,12 +54,11 @@ export function VoiceLauncher({
       );
       saved.voice = { source: "client_reported", turns: [] };
       await storage.saveInterview(saved);
+      await call.attach(result.answer);
       setActive({ saved, call });
       window.history.replaceState(null, "", `/interview/${saved.id}`);
-      await call.attach(result.answer);
     } catch {
       await call.end("client_error").catch(() => {});
-      call.fail();
       setError(
         "Voice could not start. Your work is saved if a mock was created. Server setup failures return a credit. Repeated connection failures reported by your browser may need manual review.",
       );

@@ -113,10 +113,27 @@ it("tracks the last spoken answer until asynchronous transcription completes or 
   });
   expect(transcript.hasPendingUser()).toBe(true);
   transcript.accept({
+    type: "conversation.item.input_audio_transcription.delta",
+    item_id: "failed",
+    delta: "Discard this partial transcription.",
+  });
+  const failure = transcript.accept({
     type: "conversation.item.input_audio_transcription.failed",
     item_id: "failed",
   });
+  expect(failure.turns).toEqual([]);
   expect(transcript.hasPendingUser()).toBe(false);
+  expect(transcript.pendingUser()).toEqual([]);
+  expect(transcript.live().map((turn) => turn.content)).toEqual([
+    "My final tradeoff is consistency over availability.",
+  ]);
+  expect(
+    transcript.accept({
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id: "failed",
+      transcript: "Ignore this late result.",
+    }).turns,
+  ).toEqual([]);
 });
 it("keeps typed answers and pacing controls in the same conversation and preserves unfinished user text", () => {
   const transcript = new VoiceTranscript();
@@ -159,7 +176,6 @@ it("extracts usage including cancelled responses and ASR separately without acce
     cachedTextIn: 5,
     audioOut: 25,
   });
-  expect(result.failed).toBe(false);
   expect(
     transcript.accept({
       type: "conversation.item.input_audio_transcription.completed",

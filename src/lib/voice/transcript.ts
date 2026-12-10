@@ -26,7 +26,6 @@ const eventSchema = z.object({
   response: z
     .object({
       id: z.string().optional(),
-      status: z.string().optional(),
       usage: z
         .object({
           input_token_details: z
@@ -70,6 +69,7 @@ type Item = {
 };
 export class VoiceTranscript {
   private items = new Map<string, Item>();
+  private failedTranscriptions = new Set<string>();
   private activeAssistant?: string;
   private responses = new Map<string, string>();
   constructor(turns: VoiceTurn[] = []) {
@@ -233,6 +233,18 @@ export class VoiceTranscript {
     const id = event.item_id ?? event.item?.id;
     if (
       id &&
+      event.type === "conversation.item.input_audio_transcription.failed"
+    ) {
+      const item = this.items.get(id);
+      if (!item || (item.role === "user" && !item.sent)) {
+        this.items.delete(id);
+        this.failedTranscriptions.add(id);
+      }
+      return { turns, type: event.type };
+    }
+    if (id && this.failedTranscriptions.has(id)) return { turns };
+    if (
+      id &&
       (event.type === "input_audio_buffer.speech_started" ||
         event.type === "input_audio_buffer.committed")
     )
@@ -291,11 +303,6 @@ export class VoiceTranscript {
     }
     if (event.type === "output_audio_buffer.cleared")
       turns.push(...this.interrupt(event.response_id));
-    if (
-      id &&
-      event.type === "conversation.item.input_audio_transcription.failed"
-    )
-      this.item(id, "user").done = true;
     if (event.type === "output_audio_buffer.stopped") {
       const key =
           (event.response_id && this.responses.get(event.response_id)) ||
@@ -343,10 +350,6 @@ export class VoiceTranscript {
             }
           : undefined,
       type: event.type,
-      failed:
-        event.type === "error" ||
-        event.type === "conversation.item.input_audio_transcription.failed" ||
-        event.response?.status === "failed",
     };
   }
   live(): ChatMessage[] {

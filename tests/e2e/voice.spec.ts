@@ -10,6 +10,7 @@ declare global {
     voiceTest: {
       commands: Record<string, unknown>[];
       emit: (event: unknown) => void;
+      disconnect: () => void;
       speaker?: HTMLMediaElement;
       playing: boolean;
       micAmplitude: number;
@@ -31,6 +32,7 @@ async function fakeDevices(
       const state: Window["voiceTest"] = {
         commands: [],
         emit: () => {},
+        disconnect: () => {},
         playing: false,
         micAmplitude: 0,
         tracks: [],
@@ -72,6 +74,7 @@ async function fakeDevices(
         readyState = "connecting";
         onmessage: ((event: MessageEvent) => void) | null = null;
         onopen: ((event: Event) => void) | null = null;
+        onclose: ((event: Event) => void) | null = null;
         number = 0;
         emit(value: unknown) {
           this.onmessage?.(
@@ -138,6 +141,10 @@ async function fakeDevices(
         constructor() {
           super();
           state.emit = (event) => this.channel.emit(event);
+          state.disconnect = () => {
+            this.channel.readyState = "closed";
+            this.channel.onclose?.(new Event("close"));
+          };
         }
         createDataChannel() {
           return this.channel;
@@ -765,6 +772,140 @@ test("typed answers during speech get a reply when the provider does not start o
   expect(await typedItems()).toBe(1);
   expect(await responseRequests()).toBe(2);
 });
+
+test("provider errors keep voice active until the data channel closes", async ({
+  page,
+  context,
+}) => {
+  await signIn(context, "voiceQa");
+  await fakeDevices(page);
+  const turns = await mockCall(page);
+  const warnings: unknown[] = [];
+  page.on("console", async (message) => {
+    if (message.type() === "warning" && message.args().length === 1)
+      warnings.push(await message.args()[0].jsonValue());
+  });
+  await page.goto("/interview/voice");
+  await page
+    .getByRole("button", { name: "Check microphone and connection" })
+    .click();
+  await page.getByRole("button", { name: "Play test sound" }).click();
+  await page
+    .getByRole("button", {
+      name: "Start voice interview (1 credit)",
+      exact: true,
+    })
+    .click();
+  await expect(
+    page.getByText("Where would you like to start?", { exact: true }),
+  ).toBeVisible();
+
+  const saved = await savedVoice(page);
+  const fallbackMessage = "How would you test this in text mode?";
+  const resumeToken = "fixture-voice-fallback";
+  const messages = [{ role: "assistant", content: fallbackMessage }];
+  let fallbacks = 0;
+  await page.route("**/api/voice/session/*/fallback", async (route) => {
+    fallbacks++;
+    await route.fulfill({
+      json: {
+        interview: { ...saved.interview, resumeToken },
+        messages,
+      },
+    });
+  });
+  await page.route("**/api/interview/resume", async (route) => {
+    await route.fulfill({
+      json: {
+        ended: false,
+        phase: saved.interview.phase,
+        timing: saved.interview.timing,
+        serverTime: new Date().toISOString(),
+        resumeToken,
+        messages,
+      },
+    });
+  });
+
+  await page.evaluate(() => {
+    const { emit } = window.voiceTest;
+    emit({
+      type: "error",
+      error: {
+        code: "conversation_already_has_active_response",
+        message: "Private provider error details",
+      },
+    });
+    emit({
+      type: "conversation.item.input_audio_transcription.delta",
+      item_id: "cough",
+      delta: "Discard this partial transcription.",
+    });
+    emit({
+      type: "response.output_audio_transcript.done",
+      item_id: "while-transcribing",
+      response_id: "while-transcribing",
+      transcript: "What would you test first?",
+    });
+    emit({
+      type: "output_audio_buffer.stopped",
+      response_id: "while-transcribing",
+    });
+  });
+  await expect
+    .poll(async () => (await savedVoice(page)).recoveredMessages)
+    .toEqual(["Discard this partial transcription."]);
+  await page.evaluate(() => {
+    const { emit } = window.voiceTest;
+    emit({
+      type: "conversation.item.input_audio_transcription.failed",
+      item_id: "cough",
+      error: { code: "transcription_failed", message: "Private audio details" },
+    });
+    emit({
+      type: "response.done",
+      response: {
+        status: "failed",
+        status_details: {
+          error: { code: "server_error", message: "Private response details" },
+        },
+      },
+    });
+  });
+  await expect
+    .poll(() => warnings)
+    .toEqual(
+      expect.arrayContaining([
+        { type: "error", code: "conversation_already_has_active_response" },
+        {
+          type: "conversation.item.input_audio_transcription.failed",
+          code: "transcription_failed",
+        },
+        { type: "response.done", code: "server_error" },
+      ]),
+    );
+  await expect(
+    page.getByText("Discard this partial transcription."),
+  ).toHaveCount(0);
+  await expect
+    .poll(async () => (await savedVoice(page)).recoveredMessages)
+    .toEqual([]);
+  await page.getByLabel("Type an answer").fill("I would test revocations.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(
+    page.getByText("How would you test permission changes?", { exact: true }),
+  ).toBeVisible();
+  expect(fallbacks).toBe(0);
+  expect(turns.filter((turn) => turn.role === "user")).toEqual([
+    expect.objectContaining({ content: "I would test revocations." }),
+  ]);
+
+  await page.evaluate(() => window.voiceTest.disconnect());
+  await expect(page.getByText(fallbackMessage, { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "End call" })).toHaveCount(0);
+  expect(fallbacks).toBe(1);
+});
+
 async function savedVoice(page: import("@playwright/test").Page) {
   const value: unknown = await page.evaluate(async () => {
     const id = location.pathname.split("/")[2],

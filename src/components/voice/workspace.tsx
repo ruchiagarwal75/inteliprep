@@ -214,11 +214,9 @@ export function VoiceWorkspace({
               ? cause.message
               : "Transcript saving failed.",
           );
-          setLost(true);
-          call?.close();
         });
     },
-    [persist, upload, initial.messages, recorder, call],
+    [persist, upload, initial.messages, recorder],
   );
   const flush = useCallback(async () => {
     clearTimeout(saveTimer.current);
@@ -368,10 +366,30 @@ export function VoiceWorkspace({
   );
   const onEvent = useCallback(
     (event: unknown) => {
+      if (
+        event &&
+        typeof event === "object" &&
+        "type" in event &&
+        event.type === "voice.disconnected"
+      ) {
+        if (!ending.current) {
+          setLost(true);
+          void continueText();
+        }
+        return;
+      }
       try {
         const result = recorder.accept(event);
         for (const turn of result.turns) record(turn);
         setMessages(recorder.live());
+        if (
+          result.type ===
+            "conversation.item.input_audio_transcription.failed" &&
+          saved.current.recoveredMessages?.length
+        )
+          void persist({ recoveredMessages: recorder.pendingUser() }).catch(
+            () => setStatus("Not saved"),
+          );
         if (recorder.status().full && !ending.current)
           void finish("transcript_limit");
         if (result.usage)
@@ -391,16 +409,6 @@ export function VoiceWorkspace({
           result.type === "output_audio_buffer.cleared"
         )
           setSpeaking(call?.speaking ?? false);
-        const disconnected =
-          event &&
-          typeof event === "object" &&
-          "type" in event &&
-          event.type === "voice.disconnected";
-        if ((result.failed || disconnected) && !ending.current) {
-          setLost(true);
-          call?.close();
-          void continueText();
-        }
       } catch (cause) {
         if (cause instanceof VoiceTranscriptLimit) {
           void finish("transcript_limit");
@@ -411,11 +419,9 @@ export function VoiceWorkspace({
             ? cause.message
             : "Voice transcript could not be read.",
         );
-        setLost(true);
-        call?.close();
       }
     },
-    [recorder, record, post, call, continueText, finish],
+    [recorder, record, persist, post, call, continueText, finish],
   );
   useEffect(() => {
     endForLimit.current = () => {
@@ -430,21 +436,20 @@ export function VoiceWorkspace({
     const meter = setInterval(() => {
       try {
         setLevel(call.level());
-        setSpeaking(call.speaking);
-        if (call.isMuted) setMuteRemaining(call.muteRemainingSeconds());
-        if (call.idleExpired() && !ending.current && !idleTriggered.current) {
-          idleTriggered.current = true;
-          call.close();
-          setLost(true);
-          void post("end", { reason: "idle" })
-            .then(() => continueText())
-            .catch(() =>
-              setError("The quiet call ended. Retry opening text mode."),
-            );
-        }
       } catch {
+        setLevel(0);
+      }
+      setSpeaking(call.speaking);
+      if (call.isMuted) setMuteRemaining(call.muteRemainingSeconds());
+      if (call.idleExpired() && !ending.current && !idleTriggered.current) {
+        idleTriggered.current = true;
         call.close();
         setLost(true);
+        void post("end", { reason: "idle" })
+          .then(() => continueText())
+          .catch(() =>
+            setError("The quiet call ended. Retry opening text mode."),
+          );
       }
     }, 100);
     const activity = setInterval(() => {

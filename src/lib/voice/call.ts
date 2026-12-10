@@ -11,6 +11,18 @@ const automaticReplyWaitMs = 1500;
 type TypedInput = { id: string; content: string };
 type ReplyRequest = { id: string; opening: boolean; typed: boolean };
 
+function reportError(type: string, error?: unknown) {
+  const code =
+    error &&
+    typeof error === "object" &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    /^[A-Za-z0-9_-]{1,100}$/u.test(error.code)
+      ? error.code
+      : null;
+  console.warn({ type, code });
+}
+
 export class VoiceCall {
   private sink?: (event: unknown) => void;
   private buffered: unknown[] = [];
@@ -69,6 +81,17 @@ export class VoiceCall {
       try {
         const value: unknown = JSON.parse(String(event.data));
         if (value && typeof value === "object" && "type" in value) {
+          if (value.type === "error") {
+            const error = "error" in value ? value.error : undefined;
+            reportError(value.type, error);
+            this.handleReplyError(error);
+            this.scheduleReply();
+            return;
+          }
+          if (
+            value.type === "conversation.item.input_audio_transcription.failed"
+          )
+            reportError(value.type, "error" in value ? value.error : undefined);
           const responseId =
             "response_id" in value && typeof value.response_id === "string"
               ? value.response_id
@@ -94,7 +117,25 @@ export class VoiceCall {
               this.automaticReplyAt = 0;
             }
           }
-          if (value.type === "response.done") this.responding = false;
+          if (value.type === "response.done") {
+            this.responding = false;
+            const response = "response" in value && value.response;
+            if (
+              response &&
+              typeof response === "object" &&
+              "status" in response &&
+              response.status === "failed"
+            ) {
+              const details =
+                "status_details" in response && response.status_details;
+              reportError(
+                value.type,
+                details && typeof details === "object" && "error" in details
+                  ? details.error
+                  : undefined,
+              );
+            }
+          }
 
           if (value.type === "output_audio_buffer.started") {
             this.playback = { responseId };
@@ -119,58 +160,58 @@ export class VoiceCall {
             this.pendingSpeech = true;
             this.automaticReplyAt = Date.now() + automaticReplyWaitMs;
           }
-          if (
-            value.type === "error" &&
-            "error" in value &&
-            this.retryBusyReply(value.error)
-          ) {
-            this.scheduleReply();
-            return;
-          }
           this.scheduleReply();
         }
         this.emit(value);
       } catch {
-        this.emit({ type: "error" });
+        reportError("voice.invalid_provider_event");
       }
+    };
+    const disconnect = () => {
+      if (this.closed) return;
+      this.close();
+      this.emit({ type: "voice.disconnected" });
     };
     devices.peer.onconnectionstatechange = () => {
       if (
-        !this.closed &&
         ["failed", "disconnected", "closed"].includes(
           devices.peer.connectionState,
         )
       )
-        this.emit({ type: "voice.disconnected" });
+        disconnect();
     };
+    devices.channel.onerror = disconnect;
+    devices.channel.onclose = disconnect;
     devices.channel.onopen = () => {
       void this.post("connected", {})
         .then(() => {
           this.connected = true;
           this.scheduleReply();
         })
-        .catch(() => this.emit({ type: "error" }));
+        .catch(() => reportError("voice.connection_confirmation_failed"));
     };
   }
-  private retryBusyReply(error: unknown) {
+  private handleReplyError(error: unknown) {
     const request = this.requestedReply;
     if (
       !request ||
       !error ||
       typeof error !== "object" ||
-      !("code" in error) ||
-      error.code !== "conversation_already_has_active_response" ||
       !("event_id" in error) ||
       error.event_id !== request.id
     )
-      return false;
+      return;
+    this.requestedReply = undefined;
+    if (
+      !("code" in error) ||
+      error.code !== "conversation_already_has_active_response"
+    )
+      return;
     // An automatic reply won the race. The text items are already in the
     // conversation. Ask for their reply after that audio plays.
-    this.requestedReply = undefined;
     if (request.opening) this.openingRequested = false;
     this.retryTypedReply ||= request.typed;
     this.automaticReplyAt = Date.now() + automaticReplyWaitMs;
-    return true;
   }
   private scheduleReply() {
     clearTimeout(this.replyTimer);
@@ -230,7 +271,9 @@ export class VoiceCall {
   }
   private resumeAudio() {
     if (this.closed || this.finishing) return;
-    void this.devices.speaker.play().catch(() => this.emit({ type: "error" }));
+    void this.devices.speaker
+      .play()
+      .catch(() => reportError("voice.playback_failed"));
   }
   private emit(event: unknown) {
     if (this.sink) this.sink(event);
@@ -324,10 +367,6 @@ export class VoiceCall {
     if (this.closed || this.finishing) return;
     this.typedQueue.push({ id, content });
     this.scheduleReply();
-  }
-  fail() {
-    this.emit({ type: "voice.disconnected" });
-    this.close();
   }
   context(text: string) {
     this.send({
