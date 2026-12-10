@@ -83,6 +83,7 @@ export function VoiceWorkspace({
     [muteRemaining, setMuteRemaining] = useState(300),
     [level, setLevel] = useState(0),
     [speaking, setSpeaking] = useState(false),
+    [micPaused, setMicPaused] = useState(false),
     [ended, setEnded] = useState(initial.hasEnded),
     [busy, setBusy] = useState(false),
     [phase, setPhase] = useState(initial.phase),
@@ -288,6 +289,7 @@ export function VoiceWorkspace({
       setEnded(true);
       setFinalBoard(captureWhiteboard(board.current));
       setSpeaking(false);
+      setMicPaused(false);
       setMuted(true);
       try {
         for (const turn of recorder.interrupt()) record(turn);
@@ -407,8 +409,10 @@ export function VoiceWorkspace({
           result.type === "output_audio_buffer.started" ||
           result.type === "output_audio_buffer.stopped" ||
           result.type === "output_audio_buffer.cleared"
-        )
+        ) {
           setSpeaking(call?.speaking ?? false);
+          setMicPaused(call?.micPaused ?? false);
+        }
       } catch (cause) {
         if (cause instanceof VoiceTranscriptLimit) {
           void finish("transcript_limit");
@@ -440,6 +444,7 @@ export function VoiceWorkspace({
         setLevel(0);
       }
       setSpeaking(call.speaking);
+      setMicPaused(call.micPaused);
       if (call.isMuted) setMuteRemaining(call.muteRemainingSeconds());
       if (call.idleExpired() && !ending.current && !idleTriggered.current) {
         idleTriggered.current = true;
@@ -589,10 +594,13 @@ export function VoiceWorkspace({
               className={speaking ? styles.speaking : ""}
               aria-live="polite"
             >
-              {speaking ? "Interviewer speaking" : "Interviewer listening"}
+              {micPaused
+                ? "Interviewer speaking, mic paused"
+                : "Interviewer listening"}
             </span>
             <label>
-              Mic <meter min={0} max={1} value={level} />
+              Mic{" "}
+              <meter min={0} max={1} value={muted || micPaused ? 0 : level} />
             </label>
             <button
               className="practice-secondary"

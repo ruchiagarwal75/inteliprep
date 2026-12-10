@@ -8,6 +8,7 @@ import { VoiceIdleClock } from "./idle";
 const openingGreeting = `Welcome to your ${INTERVIEW_LEVEL_CONFIG.mid.durationMinutes} minute system design interview. Design an AI assistant that answers employee questions from internal documents, cites sources, and respects access permissions. Think aloud and use the whiteboard. Where would you like to start?`;
 const openingInstructions = `For this response only, say exactly: "${openingGreeting}" Then wait.`;
 const automaticReplyWaitMs = 1500;
+const micResumeDelayMs = 300;
 
 type TypedInput = { id: string; content: string };
 type ReplyRequest = { id: string; opening: boolean; typed: boolean };
@@ -56,7 +57,6 @@ export class VoiceCall {
   private connected = false;
   private openingRequested = false;
   private candidateSpeaking = false;
-  private pendingSpeech = false;
   private typedQueue: TypedInput[] = [];
   private retryTypedReply = false;
   private automaticReplyAt = 0;
@@ -65,8 +65,12 @@ export class VoiceCall {
   private requestedReply?: ReplyRequest;
   private responding = false;
   private playback?: { responseId?: string };
+  private micResumeTimer?: ReturnType<typeof setTimeout>;
   get speaking() {
     return this.playback !== undefined;
+  }
+  get micPaused() {
+    return this.speaking || this.micResumeTimer !== undefined;
   }
   constructor(
     readonly devices: VoiceDevices,
@@ -115,8 +119,6 @@ export class VoiceCall {
             ) {
               this.requestedReply = undefined;
             } else {
-              // A provider-created response already covers the committed audio.
-              this.pendingSpeech = false;
               this.automaticReplyAt = 0;
             }
           }
@@ -141,27 +143,42 @@ export class VoiceCall {
           }
 
           if (value.type === "output_audio_buffer.started") {
+            clearTimeout(this.micResumeTimer);
+            this.micResumeTimer = undefined;
             this.playback = { responseId };
+            this.candidateSpeaking = false;
+            this.automaticReplyAt = 0;
+            this.idle.audio();
+            this.syncMic();
+            this.send({ type: "input_audio_buffer.clear" });
             this.resumeAudio();
           }
           if (
             (value.type === "output_audio_buffer.stopped" ||
               value.type === "output_audio_buffer.cleared") &&
+            this.playback &&
             (!responseId ||
-              !this.playback?.responseId ||
+              !this.playback.responseId ||
               this.playback.responseId === responseId)
-          )
+          ) {
             this.playback = undefined;
-
-          if (value.type === "input_audio_buffer.speech_started")
-            this.candidateSpeaking = true;
-          if (value.type === "input_audio_buffer.speech_stopped") {
-            this.candidateSpeaking = false;
-            this.automaticReplyAt = Date.now() + automaticReplyWaitMs;
+            this.idle.audio();
+            this.micResumeTimer = setTimeout(() => {
+              this.micResumeTimer = undefined;
+              this.syncMic();
+            }, micResumeDelayMs);
           }
-          if (value.type === "input_audio_buffer.committed") {
-            this.pendingSpeech = true;
-            this.automaticReplyAt = Date.now() + automaticReplyWaitMs;
+
+          if (!this.micPaused) {
+            if (value.type === "input_audio_buffer.speech_started")
+              this.candidateSpeaking = true;
+            if (value.type === "input_audio_buffer.speech_stopped")
+              this.candidateSpeaking = false;
+            if (
+              value.type === "input_audio_buffer.speech_stopped" ||
+              value.type === "input_audio_buffer.committed"
+            )
+              this.automaticReplyAt = Date.now() + automaticReplyWaitMs;
           }
           this.scheduleReply();
         }
@@ -228,7 +245,6 @@ export class VoiceCall {
       this.requestedReply ||
       this.devices.channel.readyState !== "open" ||
       (this.openingRequested &&
-        !this.pendingSpeech &&
         this.typedQueue.length === 0 &&
         !this.retryTypedReply)
     )
@@ -249,7 +265,6 @@ export class VoiceCall {
     this.requestedReply = request;
     this.openingRequested = true;
     if (!opening) {
-      this.pendingSpeech = false;
       this.retryTypedReply = false;
       for (const { id, content } of this.typedQueue.splice(0)) {
         this.send({
@@ -338,8 +353,13 @@ export class VoiceCall {
   }
   mute(value: boolean) {
     this.idle.mute(value);
+    this.syncMic();
+  }
+  private syncMic() {
+    const enabled =
+      !this.muted && !this.micPaused && !this.closed && !this.finishing;
     for (const track of this.devices.stream.getAudioTracks())
-      track.enabled = !value;
+      track.enabled = enabled;
   }
   finishInput() {
     if (this.closed) return;
@@ -382,7 +402,8 @@ export class VoiceCall {
     });
   }
   level() {
-    const level = this.muted ? 0 : micLevel(this.devices.analyser);
+    const level =
+      this.muted || this.micPaused ? 0 : micLevel(this.devices.analyser);
     if (level > 0.02 || this.speaking) this.idle.audio();
     return level;
   }
@@ -391,6 +412,9 @@ export class VoiceCall {
     this.closed = true;
     clearTimeout(this.disposeTimer);
     clearTimeout(this.replyTimer);
+    clearTimeout(this.micResumeTimer);
+    this.micResumeTimer = undefined;
+    this.playback = undefined;
     this.devices.close();
   }
   async end(reason: VoiceEndReason) {

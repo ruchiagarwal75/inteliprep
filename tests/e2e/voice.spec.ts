@@ -435,7 +435,7 @@ test("mocked call supports typing, mute, turn-taking, board saving and the exist
     return window.voiceTest.commands.length;
   });
   await expect(
-    page.getByText("Interviewer speaking", { exact: true }),
+    page.getByText("Interviewer speaking, mic paused", { exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Mute mic", exact: true }).click();
   await expect(
@@ -489,6 +489,12 @@ test("mocked call supports typing, mute, turn-taking, board saving and the exist
     page.getByText("How would you test permission changes?", { exact: true }),
   ).toBeVisible();
   expect(await page.evaluate(() => window.voiceTest.playing)).toBe(true);
+  await page.clock.runFor(350);
+  expect(
+    await page.evaluate(() =>
+      window.voiceTest.tracks.every((track) => !track.enabled),
+    ),
+  ).toBe(true);
   await page.getByRole("button", { name: "Unmute mic", exact: true }).click();
   expect(
     await page.evaluate(() =>
@@ -577,13 +583,18 @@ test("mocked call supports typing, mute, turn-taking, board saving and the exist
   expect((await savedVoice(page)).whiteboard).toEqual(endedBoard);
   await page.screenshot({ path: "artifacts/voice-a/scorecard.png" });
 });
-test("overlapping speech is saved and answered once after interviewer audio drains", async ({
+test("half-duplex pauses the mic through playback and the 300 ms tail", async ({
   page,
   context,
 }) => {
   await signIn(context, "voiceQa");
   await fakeDevices(page);
-  const turns = await mockCall(page);
+  await mockCall(page);
+  const activity: unknown[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/activity"))
+      activity.push(request.postDataJSON());
+  });
   await page.clock.install();
   await page.goto("/interview/voice");
   await page
@@ -599,117 +610,76 @@ test("overlapping speech is saved and answered once after interviewer audio drai
   await expect(
     page.getByText("Where would you like to start?", { exact: true }),
   ).toBeVisible();
-  await page.clock.runFor(60);
+  await page.clock.runFor(350);
 
-  const requests = () =>
-    page.evaluate(
-      () =>
-        window.voiceTest.commands.filter(
-          (command) => command.type === "response.create",
-        ).length,
+  const micEnabled = () =>
+    page.evaluate(() =>
+      window.voiceTest.tracks.every((track) => track.enabled),
     );
-  const overlap = (itemId: string) =>
-    page.evaluate((id) => {
-      const { emit, speaker } = window.voiceTest;
-      if (!speaker) throw Error("Mock speaker missing");
-      speaker.volume = 0.8;
-      emit({ type: "response.created", response: { id: `reply_${id}` } });
-      emit({ type: "output_audio_buffer.started", response_id: `reply_${id}` });
-      window.voiceTest.micAmplitude = 12;
-      emit({ type: "input_audio_buffer.speech_started", item_id: id });
-      return window.voiceTest.commands.length;
-    }, itemId);
-  const commitSpeech = (id: string) =>
-    page.evaluate((item_id) => {
-      const { emit } = window.voiceTest;
-      emit({ type: "input_audio_buffer.speech_stopped", item_id });
-      emit({ type: "input_audio_buffer.committed", item_id });
-      emit({
-        type: "conversation.item.input_audio_transcription.completed",
-        item_id,
-        transcript: `I would use a separate cache for ${item_id}.`,
-      });
-      window.voiceTest.micAmplitude = 0;
-    }, id);
-
-  const commandOffset = await overlap("permissions");
-  await page.clock.runFor(2100);
-  await commitSpeech("permissions");
-  await page.clock.fastForward(17900);
-  const playback = () =>
-    page.evaluate(
-      (offset) => ({
-        volume: window.voiceTest.speaker?.volume,
-        playing: window.voiceTest.playing,
-        commands: window.voiceTest.commands.slice(offset),
-      }),
-      commandOffset,
-    );
-  expect(await playback()).toEqual({
-    volume: 0.8,
-    playing: true,
-    commands: [],
-  });
-  await expect
-    .poll(() =>
-      turns.some(
-        (turn) =>
-          turn.role === "user" &&
-          String(turn.content).includes("separate cache for permissions"),
-      ),
-    )
-    .toBe(true);
-
-  await page.evaluate(() =>
-    window.voiceTest.emit({
-      type: "response.done",
-      response: {
-        id: "reply_permissions",
-        status: "incomplete",
-        status_details: { type: "incomplete", reason: "max_output_tokens" },
-      },
-    }),
-  );
-  await page.clock.runFor(50);
-  expect(await playback()).toEqual({
-    volume: 0.8,
-    playing: true,
-    commands: [],
-  });
-  await page.evaluate(() =>
-    window.voiceTest.emit({
-      type: "output_audio_buffer.stopped",
-      response_id: "reply_permissions",
-    }),
-  );
-  await expect.poll(requests).toBe(2);
-  await expect(
-    page.getByText("How would you test permission changes?", { exact: true }),
-  ).toBeVisible();
-  await page.clock.runFor(60);
-
-  await overlap("revocations");
-  await commitSpeech("revocations");
+  expect(await micEnabled()).toBe(true);
   await page.evaluate(() => {
     const { emit } = window.voiceTest;
-    emit({ type: "response.done", response: { id: "reply_revocations" } });
+    emit({ type: "output_audio_buffer.started", response_id: "long-reply" });
     emit({
-      type: "output_audio_buffer.stopped",
-      response_id: "reply_revocations",
+      type: "response.done",
+      response: { id: "long-reply", status: "completed" },
     });
-    emit({ type: "response.created", response: { id: "automatic_followup" } });
-    emit({
-      type: "output_audio_buffer.started",
-      response_id: "automatic_followup",
-    });
-    emit({ type: "response.done", response: { id: "automatic_followup" } });
-    emit({
-      type: "output_audio_buffer.stopped",
-      response_id: "automatic_followup",
+    window.voiceTest.micAmplitude = 12;
+    emit({ type: "input_audio_buffer.speech_started" });
+    emit({ type: "input_audio_buffer.committed" });
+  });
+  expect(await micEnabled()).toBe(false);
+  expect(await page.evaluate(() => window.voiceTest.commands.at(-1))).toEqual({
+    type: "input_audio_buffer.clear",
+  });
+  await expect(
+    page.getByText("Interviewer speaking, mic paused", { exact: true }),
+  ).toBeVisible();
+  await expect(page.locator("meter")).toHaveAttribute("value", "0");
+  await page.clock.runFor(15050);
+  await expect
+    .poll(() => activity)
+    .toContainEqual({ audio: true, muted: false });
+
+  await page.getByRole("button", { name: "Mute mic", exact: true }).click();
+  await page.getByRole("button", { name: "Unmute mic", exact: true }).click();
+  expect(await micEnabled()).toBe(false);
+  const now = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(new Date(now + 1000));
+  await page.evaluate(() => {
+    window.voiceTest.micAmplitude = 0;
+    window.voiceTest.emit({
+      type: "output_audio_buffer.cleared",
+      response_id: "long-reply",
     });
   });
+  await page.clock.runFor(299);
+  expect(await micEnabled()).toBe(false);
+  await page.clock.runFor(1);
+  expect(await micEnabled()).toBe(true);
   await page.clock.runFor(1600);
-  expect(await requests()).toBe(2);
+  expect(
+    await page.evaluate(() =>
+      window.voiceTest.commands.filter(
+        ({ type }) => type === "response.create",
+      ),
+    ),
+  ).toHaveLength(1);
+
+  await page.evaluate(() => {
+    const { emit } = window.voiceTest;
+    emit({ type: "output_audio_buffer.started", response_id: "reply-2" });
+    emit({ type: "output_audio_buffer.stopped", response_id: "reply-2" });
+  });
+  await page.clock.runFor(150);
+  await page.evaluate(() =>
+    window.voiceTest.emit({
+      type: "output_audio_buffer.started",
+      response_id: "reply-3",
+    }),
+  );
+  await page.clock.runFor(300);
+  expect(await micEnabled()).toBe(false);
 });
 test("typed answers during speech get a reply when the provider does not start one", async ({
   page,
@@ -735,6 +705,7 @@ test("typed answers during speech get a reply when the provider does not start o
       exact: true,
     }),
   ).toBeVisible();
+  await page.clock.runFor(350);
 
   const responseRequests = () =>
     page.evaluate(
