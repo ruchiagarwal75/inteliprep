@@ -81,10 +81,15 @@ The official docs were reachable during implementation:
   hits. Shardling leaves provider truncation at its default. See
   [Realtime cost and truncation](https://developers.openai.com/api/docs/guides/realtime-costs).
 - When speech overlaps an interviewer reply, the browser lowers playback to
-  30% of its previous volume. A speech-stop event within 500 ms restores the
-  volume. Otherwise, the browser pauses playback, cancels any active generation
-  and clears the WebRTC buffer. Clearing the buffer truncates the provider's
-  unplayed audio. The saved transcript uses an interruption placeholder because
+  30% of its previous volume. The browser checks an 800 ms window and cuts the
+  reply only when the mic level reaches 0.08 for at least 75% of the samples
+  while Realtime still detects speech. Otherwise it restores playback volume.
+  A cut pauses playback, cancels active generation and clears the WebRTC buffer.
+  Clearing the buffer truncates the provider's unplayed audio. The browser waits
+  up to 2.5 seconds after speech stops for a new reply, with an 8-second backstop
+  for continued silence. After noise it asks the interviewer to finish its
+  previous point. Recovery waits while the mic is muted or the candidate is
+  speaking. The saved transcript uses an interruption placeholder because
   the provider cannot align the heard audio precisely to words. See
   [interruptions](https://developers.openai.com/api/docs/guides/realtime-conversations#interruption-and-truncation).
 - OpenAI lists default Realtime abuse-monitoring retention as 30 days, subject
