@@ -289,10 +289,7 @@ export class VoiceTranscript {
         this.finish(item, turns);
       }
     }
-    if (
-      event.type === "voice.barge_in" ||
-      event.type === "output_audio_buffer.cleared"
-    )
+    if (event.type === "output_audio_buffer.cleared")
       turns.push(...this.interrupt(event.response_id));
     if (
       id &&

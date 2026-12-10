@@ -388,8 +388,7 @@ export function VoiceWorkspace({
         if (
           result.type === "output_audio_buffer.started" ||
           result.type === "output_audio_buffer.stopped" ||
-          result.type === "output_audio_buffer.cleared" ||
-          result.type === "voice.barge_in"
+          result.type === "output_audio_buffer.cleared"
         )
           setSpeaking(call?.speaking ?? false);
         const disconnected =
@@ -482,7 +481,6 @@ export function VoiceWorkspace({
     if (!content || !call || busy || ended || timer.isExpiredNow() || lost)
       return;
     try {
-      for (const turn of recorder.interrupt()) record(turn);
       const turn = recorder.typed(content, action);
       record(turn);
       setMessages(recorder.live());

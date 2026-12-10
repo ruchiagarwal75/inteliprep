@@ -3,7 +3,7 @@ import { nextVoicePhase } from "./pacing";
 import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
 import { voiceInstructions, VOICE_INTERVIEWER_PREFIX } from "./instructions";
 import { getProblem } from "@/lib/problems";
-import { voiceSessionConfiguration } from "./provider";
+import { createVoiceCall, voiceSessionConfiguration } from "./provider";
 import { vi, afterEach } from "vitest";
 afterEach(() => vi.unstubAllEnvs());
 it("keeps the approved targets at thirty minutes and every minimum at four minutes or more", () => {
@@ -81,4 +81,38 @@ it("uses the new prompt without enabling Phase B tools or varying the stable ses
   expect(first).toEqual(second);
   expect(first.instructions).toBe(voiceInstructions());
   expect(first.tools).toEqual([]);
+});
+
+it("asks Realtime to cap spoken replies and preserve turn-taking", async () => {
+  vi.stubEnv("OPENAI_VOICE_API_KEY", "synthetic");
+  vi.stubEnv("CRON_SECRET", "synthetic-cron-secret-for-voice-tests");
+  const transport = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+    new Response("v=0\r\nmock-answer", {
+      status: 201,
+      headers: { Location: "/v1/realtime/calls/rtc_fixture" },
+    }),
+  );
+  try {
+    await expect(createVoiceCall("v=0\r\nmock-offer")).resolves.toMatchObject({
+      callId: "rtc_fixture",
+    });
+    expect(transport).toHaveBeenCalledTimes(1);
+    const form = transport.mock.calls[0][1]?.body;
+    if (!(form instanceof FormData)) throw Error("Expected call setup form");
+    expect(JSON.parse(String(form.get("session")))).toMatchObject({
+      max_output_tokens: 400,
+      audio: {
+        input: {
+          turn_detection: {
+            type: "semantic_vad",
+            eagerness: "low",
+            create_response: true,
+            interrupt_response: false,
+          },
+        },
+      },
+    });
+  } finally {
+    transport.mockRestore();
+  }
 });

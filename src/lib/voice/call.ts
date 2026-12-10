@@ -4,45 +4,12 @@ import { micLevel } from "./browser";
 import { voiceStartResult, type VoiceEndReason } from "./protocol";
 import { VoiceIdleClock } from "./idle";
 
-const openingInstructions = `For this response only, greet the candidate in one short sentence and say this is a ${INTERVIEW_LEVEL_CONFIG.mid.durationMinutes} minute system design interview. Read the problem in plain words. Design an AI assistant that answers employee questions from internal documents, cites its sources, and only shows information each employee can access. Invite them to think out loud and use the whiteboard. End with "Where would you like to start?" Then wait. Keep the whole opening to about 45 words and under 20 seconds of speech.`;
-const resumeInstructions =
-  "You were briefly cut off by background noise. Say one short natural line like 'Sorry, as I was saying' and finish your previous point.";
-const typedReplyWaitMs = 1500;
-const bargeInWaitMs = 800;
-const micSampleMs = 50;
-const speechLevel = 0.08;
-const requiredSpeechFraction = 0.75;
-const replyWaitMs = 2500;
-const stallWaitMs = 8000;
-const overlapVolume = 0.3;
+const openingGreeting = `Welcome to your ${INTERVIEW_LEVEL_CONFIG.mid.durationMinutes} minute system design interview. Design an AI assistant that answers employee questions from internal documents, cites sources, and respects access permissions. Think aloud and use the whiteboard. Where would you like to start?`;
+const openingInstructions = `For this response only, say exactly: "${openingGreeting}" Then wait.`;
+const automaticReplyWaitMs = 1500;
 
-type VoicePlayback = {
-  responseId?: string;
-  overlap?: { volume: number; timer: ReturnType<typeof setInterval> };
-};
-
-type InterruptedReply = {
-  cutOffAt: number;
-  itemId?: string;
-  stoppedAt?: number;
-  transcript?: "speech" | "noise";
-  responseCreated: boolean;
-  requested: boolean;
-  timer?: ReturnType<typeof setTimeout>;
-};
-
-function transcriptHasSpeech(transcript: string) {
-  const words =
-    transcript
-      .replace(/\[[^\]]*\]|\([^)]*\)|<[^>]*>/gu, " ")
-      .match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu) ?? [];
-  return (
-    words.length >= 2 &&
-    !/^(?:(?:(?:ambient|background|room|static|white|wind) noise|no (?:speech(?: detected)?|audio)|blank audio|(?:inaudible|unintelligible) speech|keyboard clicks|(?:typing|breathing) sounds|(?:music|silence) only)(?: |$))+$/iu.test(
-      words.join(" "),
-    )
-  );
-}
+type TypedInput = { id: string; content: string };
+type ReplyRequest = { id: string; opening: boolean; typed: boolean };
 
 export class VoiceCall {
   private sink?: (event: unknown) => void;
@@ -73,17 +40,21 @@ export class VoiceCall {
   private closed = false;
   private finishing = false;
   private disposeTimer?: ReturnType<typeof setTimeout>;
-  private pendingTyped = false;
-  private typedReplyTimer?: ReturnType<typeof setTimeout>;
-  private responding = false;
+  private connected = false;
   private openingRequested = false;
-  private playback?: VoicePlayback;
+  private candidateSpeaking = false;
+  private pendingSpeech = false;
+  private typedQueue: TypedInput[] = [];
+  private retryTypedReply = false;
+  private automaticReplyAt = 0;
+  private replyTimer?: ReturnType<typeof setTimeout>;
+  private requestNumber = 0;
+  private requestedReply?: ReplyRequest;
+  private responding = false;
+  private playback?: { responseId?: string };
   get speaking() {
     return this.playback !== undefined;
   }
-  private candidateSpeaking = false;
-  private candidateItemId?: string;
-  private interruptedReply?: InterruptedReply;
   constructor(
     readonly devices: VoiceDevices,
     private request: typeof fetch,
@@ -104,24 +75,29 @@ export class VoiceCall {
               : undefined;
           if (value.type === "response.created") {
             this.responding = true;
-            if (!this.candidateSpeaking) {
-              this.pendingTyped = false;
-              clearTimeout(this.typedReplyTimer);
-              if (this.interruptedReply) {
-                this.interruptedReply.responseCreated = true;
-                this.watchInterruptedReply();
-              }
+            const response = "response" in value && value.response;
+            const metadata =
+              response && typeof response === "object" && "metadata" in response
+                ? response.metadata
+                : undefined;
+            if (
+              this.requestedReply &&
+              metadata &&
+              typeof metadata === "object" &&
+              "client_request_id" in metadata &&
+              metadata.client_request_id === this.requestedReply.id
+            ) {
+              this.requestedReply = undefined;
+            } else {
+              // A provider-created response already covers the committed audio.
+              this.pendingSpeech = false;
+              this.automaticReplyAt = 0;
             }
           }
-          if (value.type === "response.done") {
-            this.responding = false;
-            this.watchInterruptedReply();
-          }
+          if (value.type === "response.done") this.responding = false;
+
           if (value.type === "output_audio_buffer.started") {
-            this.clearInterruptedReply();
-            this.restorePlaybackVolume();
             this.playback = { responseId };
-            if (this.candidateSpeaking) this.duckPlayback();
             this.resumeAudio();
           }
           if (
@@ -130,60 +106,28 @@ export class VoiceCall {
             (!responseId ||
               !this.playback?.responseId ||
               this.playback.responseId === responseId)
-          ) {
-            this.restorePlaybackVolume();
+          )
             this.playback = undefined;
-          }
-          if (value.type === "input_audio_buffer.speech_started") {
+
+          if (value.type === "input_audio_buffer.speech_started")
             this.candidateSpeaking = true;
-            this.candidateItemId =
-              "item_id" in value && typeof value.item_id === "string"
-                ? value.item_id
-                : undefined;
-            clearTimeout(this.typedReplyTimer);
-            if (this.interruptedReply) {
-              this.interruptedReply.itemId = this.candidateItemId;
-              this.interruptedReply.stoppedAt = undefined;
-              this.interruptedReply.transcript = undefined;
-              this.interruptedReply.responseCreated = false;
-              this.watchInterruptedReply();
-            }
-            this.duckPlayback();
-          }
           if (value.type === "input_audio_buffer.speech_stopped") {
             this.candidateSpeaking = false;
-            this.restorePlaybackVolume();
-            if (this.interruptedReply) {
-              if ("item_id" in value && typeof value.item_id === "string")
-                this.interruptedReply.itemId = value.item_id;
-              this.interruptedReply.stoppedAt ??= Date.now();
-              this.watchInterruptedReply();
-            }
-            if (this.pendingTyped && !this.finishing) {
-              // Speech can already trigger a reply for the same conversation.
-              clearTimeout(this.typedReplyTimer);
-              this.typedReplyTimer = setTimeout(() => {
-                this.clearInterruptedReply();
-                this.requestResponse();
-              }, typedReplyWaitMs);
-            }
+            this.automaticReplyAt = Date.now() + automaticReplyWaitMs;
+          }
+          if (value.type === "input_audio_buffer.committed") {
+            this.pendingSpeech = true;
+            this.automaticReplyAt = Date.now() + automaticReplyWaitMs;
           }
           if (
-            value.type ===
-              "conversation.item.input_audio_transcription.completed" &&
-            this.interruptedReply &&
-            "item_id" in value &&
-            value.item_id === this.interruptedReply.itemId &&
-            "transcript" in value &&
-            typeof value.transcript === "string"
+            value.type === "error" &&
+            "error" in value &&
+            this.retryBusyReply(value.error)
           ) {
-            this.interruptedReply.transcript = transcriptHasSpeech(
-              value.transcript,
-            )
-              ? "speech"
-              : "noise";
-            this.watchInterruptedReply();
+            this.scheduleReply();
+            return;
           }
+          this.scheduleReply();
         }
         this.emit(value);
       } catch {
@@ -202,119 +146,90 @@ export class VoiceCall {
     devices.channel.onopen = () => {
       void this.post("connected", {})
         .then(() => {
-          if (!this.openingRequested) this.requestResponse();
+          this.connected = true;
+          this.scheduleReply();
         })
         .catch(() => this.emit({ type: "error" }));
     };
   }
-  private duckPlayback() {
-    const playback = this.playback;
+  private retryBusyReply(error: unknown) {
+    const request = this.requestedReply;
     if (
-      !playback ||
-      playback.overlap ||
-      this.muted ||
-      this.finishing ||
-      this.closed
+      !request ||
+      !error ||
+      typeof error !== "object" ||
+      !("code" in error) ||
+      error.code !== "conversation_already_has_active_response" ||
+      !("event_id" in error) ||
+      error.event_id !== request.id
     )
-      return;
-    const volume = this.devices.speaker.volume;
-    this.devices.speaker.volume = volume * overlapVolume;
-    const windowSize = bargeInWaitMs / micSampleMs;
-    const samples: boolean[] = [];
-    playback.overlap = {
-      volume,
-      timer: setInterval(() => {
-        samples.push(micLevel(this.devices.analyser) >= speechLevel);
-        if (samples.length < windowSize) return;
-        if (
-          samples.filter(Boolean).length >=
-          windowSize * requiredSpeechFraction
-        ) {
-          this.interruptedReply = {
-            cutOffAt: Date.now(),
-            itemId: this.candidateItemId,
-            responseCreated: false,
-            requested: false,
-          };
-          this.cancelOutput();
-          this.emit({
-            type: "voice.barge_in",
-            response_id: playback.responseId,
-          });
-        } else {
-          // Keep sampling the overlap in case the candidate starts speaking over the noise.
-          this.devices.speaker.volume = volume;
-          samples.shift();
-        }
-      }, micSampleMs),
-    };
+      return false;
+    // An automatic reply won the race. The text items are already in the
+    // conversation. Ask for their reply after that audio plays.
+    this.requestedReply = undefined;
+    if (request.opening) this.openingRequested = false;
+    this.retryTypedReply ||= request.typed;
+    this.automaticReplyAt = Date.now() + automaticReplyWaitMs;
+    return true;
   }
-  private restorePlaybackVolume() {
-    const playback = this.playback;
-    if (!playback?.overlap) return;
-    clearInterval(playback.overlap.timer);
-    this.devices.speaker.volume = playback.overlap.volume;
-    playback.overlap = undefined;
-  }
-  private clearInterruptedReply() {
-    clearTimeout(this.interruptedReply?.timer);
-    this.interruptedReply = undefined;
-  }
-  private canRecoverReply() {
-    return (
-      !this.muted &&
-      !this.candidateSpeaking &&
-      !this.pendingTyped &&
-      !this.closed &&
-      !this.finishing &&
-      this.devices.channel.readyState === "open"
-    );
-  }
-  private watchInterruptedReply() {
-    const reply = this.interruptedReply;
-    if (!reply) return;
-    clearTimeout(reply.timer);
-    if (reply.stoppedAt === undefined || !this.canRecoverReply()) return;
-
-    const replyDeadline = reply.stoppedAt + replyWaitMs;
-    const stallDeadline = Math.max(reply.cutOffAt + stallWaitMs, replyDeadline);
-    const awaitingReply =
-      !reply.responseCreated ||
-      (reply.transcript === "noise" && !this.responding);
-    const deadline =
-      awaitingReply && !reply.requested ? replyDeadline : stallDeadline;
-    reply.timer = setTimeout(
-      () => this.recoverReply(reply, stallDeadline),
-      Math.max(0, deadline - Date.now()),
-    );
-  }
-  private recoverReply(reply: InterruptedReply, stallDeadline: number) {
-    if (this.interruptedReply !== reply || !this.canRecoverReply()) return;
-    if (micLevel(this.devices.analyser) >= speechLevel) {
-      // The local mic can pick up speech before the provider's speech-start event arrives.
-      reply.timer = setTimeout(
-        () => this.recoverReply(reply, stallDeadline),
-        micSampleMs,
-      );
-      return;
-    }
-    if (this.responding) this.cancelOutput();
-    if (Date.now() >= stallDeadline) this.clearInterruptedReply();
-    else {
-      reply.requested = true;
-      this.watchInterruptedReply();
-    }
-    this.requestResponse(
-      reply.transcript === "speech" ? undefined : resumeInstructions,
-    );
-  }
-  private resumeAudio() {
+  private scheduleReply() {
+    clearTimeout(this.replyTimer);
     if (
+      !this.connected ||
       this.closed ||
       this.finishing ||
-      (this.candidateSpeaking && !this.playback?.overlap && !this.muted)
+      this.candidateSpeaking ||
+      this.responding ||
+      this.speaking ||
+      this.requestedReply ||
+      this.devices.channel.readyState !== "open" ||
+      (this.openingRequested &&
+        !this.pendingSpeech &&
+        this.typedQueue.length === 0 &&
+        !this.retryTypedReply)
     )
       return;
+
+    this.replyTimer = setTimeout(
+      () => this.requestReply(),
+      Math.max(0, this.automaticReplyAt - Date.now()),
+    );
+  }
+  private requestReply() {
+    const opening = !this.openingRequested;
+    const request = {
+      id: `shardling_reply_${++this.requestNumber}`,
+      opening,
+      typed: !opening && (this.typedQueue.length > 0 || this.retryTypedReply),
+    };
+    this.requestedReply = request;
+    this.openingRequested = true;
+    if (!opening) {
+      this.pendingSpeech = false;
+      this.retryTypedReply = false;
+      for (const { id, content } of this.typedQueue.splice(0)) {
+        this.send({
+          type: "conversation.item.create",
+          item: {
+            id,
+            type: "message",
+            role: "user",
+            content: [{ type: "input_text", text: content }],
+          },
+        });
+      }
+    }
+    this.send({
+      type: "response.create",
+      event_id: request.id,
+      response: {
+        metadata: { client_request_id: request.id },
+        ...(request.opening ? { instructions: openingInstructions } : {}),
+      },
+    });
+  }
+  private resumeAudio() {
+    if (this.closed || this.finishing) return;
     void this.devices.speaker.play().catch(() => this.emit({ type: "error" }));
   }
   private emit(event: unknown) {
@@ -358,26 +273,6 @@ export class VoiceCall {
     if (this.devices.channel.readyState === "open" && !this.closed)
       this.devices.channel.send(JSON.stringify(value));
   }
-  private requestResponse(instructions?: string) {
-    if (
-      this.closed ||
-      this.finishing ||
-      this.devices.channel.readyState !== "open"
-    )
-      return;
-    clearTimeout(this.typedReplyTimer);
-    if (!this.candidateSpeaking) this.pendingTyped = false;
-    const responseInstructions =
-      instructions ??
-      (!this.openingRequested ? openingInstructions : undefined);
-    this.openingRequested = true;
-    this.send({
-      type: "response.create",
-      ...(responseInstructions
-        ? { response: { instructions: responseInstructions } }
-        : {}),
-    });
-  }
   async post(action: string, body: unknown) {
     const response = await this.request(
       `/api/voice/session/${this.mockId}/${action}`,
@@ -397,18 +292,15 @@ export class VoiceCall {
   }
   mute(value: boolean) {
     this.idle.mute(value);
-    if (value) this.restorePlaybackVolume();
     for (const track of this.devices.stream.getAudioTracks())
       track.enabled = !value;
-    this.watchInterruptedReply();
   }
   finishInput() {
     if (this.closed) return;
     this.finishing = true;
-    clearTimeout(this.typedReplyTimer);
-    this.clearInterruptedReply();
+    clearTimeout(this.replyTimer);
     this.mute(true);
-    this.cancelOutput();
+    this.devices.speaker.pause();
     this.send({
       type: "session.update",
       session: {
@@ -429,31 +321,9 @@ export class VoiceCall {
       this.send({ type: "input_audio_buffer.commit" });
   }
   text(id: string, content: string) {
-    this.clearInterruptedReply();
-    this.cancelOutput();
-    this.send({
-      type: "conversation.item.create",
-      item: {
-        id,
-        type: "message",
-        role: "user",
-        content: [{ type: "input_text", text: content }],
-      },
-    });
-    if (this.candidateSpeaking) this.pendingTyped = true;
-    else this.requestResponse();
-  }
-  private cancelOutput() {
-    this.devices.speaker.pause();
-    const wasSpeaking = this.speaking;
-    this.restorePlaybackVolume();
-    this.playback = undefined;
-    if (this.responding) {
-      this.responding = false;
-      this.send({ type: "response.cancel" });
-    }
-    // For WebRTC, clearing the buffer truncates the item at the provider's playback position.
-    if (wasSpeaking) this.send({ type: "output_audio_buffer.clear" });
+    if (this.closed || this.finishing) return;
+    this.typedQueue.push({ id, content });
+    this.scheduleReply();
   }
   fail() {
     this.emit({ type: "voice.disconnected" });
@@ -478,9 +348,7 @@ export class VoiceCall {
     if (this.closed) return;
     this.closed = true;
     clearTimeout(this.disposeTimer);
-    clearTimeout(this.typedReplyTimer);
-    this.clearInterruptedReply();
-    this.restorePlaybackVolume();
+    clearTimeout(this.replyTimer);
     this.devices.close();
   }
   async end(reason: VoiceEndReason) {

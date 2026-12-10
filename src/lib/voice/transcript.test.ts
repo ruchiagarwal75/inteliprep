@@ -18,7 +18,7 @@ it("waits for playback, excludes unheard words on interruption and ignores the l
     transcript.accept({ type: "input_audio_buffer.speech_started" }).turns,
   ).toEqual([]);
   const interrupted = transcript.accept({
-    type: "voice.barge_in",
+    type: "output_audio_buffer.cleared",
     response_id: "response-1",
   }).turns;
   expect(interrupted).toHaveLength(1);
