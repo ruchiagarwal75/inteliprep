@@ -1,6 +1,7 @@
 import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
 import type { VoiceDevices } from "./browser";
 import { micLevel } from "./browser";
+import { logVoiceDebug } from "./debug";
 import { voiceStartResult, type VoiceEndReason } from "./protocol";
 import { VoiceIdleClock } from "./idle";
 
@@ -80,6 +81,8 @@ export class VoiceCall {
     devices.channel.onmessage = (event) => {
       try {
         const value: unknown = JSON.parse(String(event.data));
+        if (process.env.NODE_ENV === "development")
+          logVoiceDebug(value, this.speaking);
         if (value && typeof value === "object" && "type" in value) {
           if (value.type === "error") {
             const error = "error" in value ? value.error : undefined;
