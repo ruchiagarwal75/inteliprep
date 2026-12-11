@@ -249,6 +249,33 @@ it("returns a neutral result for an ungrounded anchor or provider error without 
   expect(provider).toHaveBeenCalledTimes(2);
 });
 
+it("reviews a short saved answer and rejects a topic mentioned only on the board", async () => {
+  const id = await reviewSession();
+  expect(
+    (
+      await send(id, "turns", {
+        itemId: "short",
+        position: 1,
+        role: "user",
+        content: "The Retriever filters.",
+        typed: true,
+      })
+    ).status,
+  ).toBe(200);
+  provider.mockResolvedValueOnce(reviewOutput());
+  const grounded = await review(id, { turnId: "short" });
+  expect(await grounded.json()).toEqual({ question: reviewQuestion });
+  provider.mockResolvedValueOnce(
+    reviewOutput("Kafka", "How does Kafka react to load?"),
+  );
+  const boardOnly = await review(id, {
+    turnId: "short",
+    boardSummary: 'Component: "Kafka"',
+  });
+  expect(await boardOnly.json()).toEqual({ question: null });
+  expect(provider).toHaveBeenCalledTimes(2);
+});
+
 it("aborts a stalled review at 18 seconds and returns a neutral result with no retry", async () => {
   const id = await reviewSession();
   const started = Promise.withResolvers<void>();

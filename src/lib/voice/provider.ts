@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ApiRequestError } from "@/lib/api-request";
 import { voiceInstructions } from "./instructions";
 import { VOICE_TRANSCRIPTION_HINT } from "./transcription-hint";
+import { VOICE_REVIEW_TOOL } from "./review-protocol";
 export function voiceProviderSettings() {
   const key = process.env.OPENAI_VOICE_API_KEY;
   if (!key?.trim() || (process.env.CRON_SECRET?.length ?? 0) < 32)
@@ -38,7 +39,8 @@ export function voiceSessionConfiguration() {
     output_modalities: ["audio"],
     max_output_tokens: 1000,
     tracing: null,
-    tools: [],
+    tools: [VOICE_REVIEW_TOOL],
+    tool_choice: "auto",
     instructions: voiceInstructions(),
     audio: {
       input: {

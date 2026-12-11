@@ -51,36 +51,58 @@ it("keeps voice instructions stable and lean, derives facts without including ru
     getProblem("enterprise-rag-assistant")?.levels.mid.openingMessage,
   ).toBe(original);
 });
-it("lets the voice candidate lead clarification and grounds later probes in their own design", () => {
+it("restricts Clarify to direct answers and the allowed neutral lines", () => {
   const prompt = voiceInstructions();
   for (const rule of [
-    "The candidate drives clarification.",
-    "During clarification, answer only what they ask, briefly, using configured facts.",
-    "If a detail is unspecified, say so and let them make an assumption.",
-    "never suggest what to ask about",
-    "unless the candidate raised them first",
-    'wait or say "Take your time."',
+    "During clarification, only answer the candidate’s direct questions.",
+    "Never ask your own questions, introduce a topic or push for more detail on anything, including permissions, scale, latency, storage, request flow or components.",
+    "Give no examples, options or lists.",
+    '"Okay."',
+    '"Sounds good. Anything else?"',
     '"Up to you. What would you like to know?"',
-    "If they start designing without clarifying, let them proceed.",
-    "Missing clarification is graded later.",
-    "ask about choices the candidate has already described",
-    "only as a private checklist for topics they already raised",
-    "Never announce the checklist or introduce an unmentioned topic or component.",
+    '"Sounds good. Go ahead and sketch your high-level design on the whiteboard and walk me through it."',
+    'Candidate: "The user comes with a query, it goes to the server, the server fetches the data and sends the response." Bad: "Where do you enforce permissions?" Good: "Okay."',
+    'Candidate: "So I have a user here, and I send the request to a server." Bad: "How does that server determine who the user is?" Good: "Go on."',
   ])
     expect(prompt).toContain(rule);
-  expect(prompt).not.toMatch(
-    /Clarify the problem first|Explore their end-to-end path/u,
-  );
-  expect(prompt.match(/^.* Bad\. ".*" Good\. ".*"$/gmu)).toHaveLength(3);
 });
-it("uses the new prompt without enabling Phase B tools or varying the stable session configuration", () => {
+
+it("waits for a complete explanation and delegates design follow-ups to the review tool", () => {
+  const prompt = voiceInstructions();
+  for (const rule of [
+    'while the candidate is explaining or drawing, reply only "Okay." or "Go on."',
+    "Never ask your own probing questions.",
+    "A pause or the end of a sentence does not finish a walkthrough.",
+    "Call review_design silently only after Clarify",
+    "Also call it if they ask what is next after Clarify.",
+    "If the tool returns a question, ask it in your own words.",
+    'If it returns empty after Clarify, ask "What would you like to go deeper on next?"',
+    "Only the candidate’s own words raise a topic.",
+    "Problem-statement requirements such as permissions, citations, documents or scale do not count.",
+  ])
+    expect(prompt).toContain(rule);
+});
+it("registers one no-argument review tool with stable session configuration", () => {
   vi.stubEnv("OPENAI_VOICE_API_KEY", "synthetic");
   vi.stubEnv("CRON_SECRET", "synthetic-cron-secret-for-voice-tests");
   const first = voiceSessionConfiguration(),
     second = voiceSessionConfiguration();
   expect(first).toEqual(second);
   expect(first.instructions).toBe(voiceInstructions());
-  expect(first.tools).toEqual([]);
+  expect(first.tool_choice).toBe("auto");
+  expect(first.tools).toEqual([
+    {
+      type: "function",
+      name: "review_design",
+      description: expect.any(String),
+      parameters: {
+        type: "object",
+        properties: {},
+        required: [],
+        additionalProperties: false,
+      },
+    },
+  ]);
 });
 
 it("asks Realtime to cap spoken replies and preserve turn-taking", async () => {

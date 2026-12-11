@@ -176,11 +176,11 @@ export function VoiceWorkspace({
           total: 5,
         };
         setPhase(next);
-        if (state.phaseIndex > 0) call?.beginDesignStage();
-        await persist({ phase: next });
-        call?.context(
+        call?.setStage(
+          state.phaseIndex,
           `Current interview stage: ${next.title}. Remaining interview seconds: ${Math.max(0, Math.ceil((Date.parse(state.deadlineAt) - Date.parse(state.serverTime)) / 1000))}. Use this quietly for pacing; do not announce a time cue.`,
         );
+        await persist({ phase: next });
       }
     },
     [post, persist, call],
@@ -408,12 +408,11 @@ export function VoiceWorkspace({
         if (recorder.status().full && !ending.current)
           void finish("transcript_limit");
         if (result.speech && !ending.current)
-          call?.answerAfterClarify({
-            ...result.speech,
-            turnId: spokenTurn?.itemId,
-            saved: spokenSave,
-            boardSummary: latestBoardSummary,
-          });
+          call?.saveSpokenCandidate(
+            result.speech.id,
+            spokenTurn?.itemId,
+            spokenSave,
+          );
         if (result.usage)
           void post("usage", result.usage).catch(() =>
             setError(
@@ -445,16 +444,7 @@ export function VoiceWorkspace({
         );
       }
     },
-    [
-      recorder,
-      record,
-      persist,
-      post,
-      call,
-      continueText,
-      finish,
-      latestBoardSummary,
-    ],
+    [recorder, record, persist, post, call, continueText, finish],
   );
   useEffect(() => {
     endForLimit.current = () => {
@@ -462,8 +452,8 @@ export function VoiceWorkspace({
     };
   }, [finish]);
   useEffect(() => {
-    if (call) return call.subscribe(onEvent);
-  }, [call, onEvent]);
+    if (call) return call.subscribe(onEvent, latestBoardSummary);
+  }, [call, onEvent, latestBoardSummary]);
   useEffect(() => {
     if (initial.whiteboard.elements.length)
       call?.updateDiagram(initial.whiteboard.elements);
@@ -525,7 +515,6 @@ export function VoiceWorkspace({
     if (!content || !call || busy || ended || timer.isExpiredNow() || lost)
       return;
     try {
-      const designReply = call.designStageStarted;
       const turn = recorder.typed(content, action);
       const savedTurn = record(turn);
       setMessages(recorder.live());
@@ -535,19 +524,8 @@ export function VoiceWorkspace({
         await finish("transcript_limit");
         return;
       }
-      if (designReply) {
-        call.answerAfterClarify({
-          id: turn.itemId,
-          text: content,
-          turnId: turn.itemId,
-          typed: true,
-          saved: savedTurn,
-          boardSummary: latestBoardSummary,
-        });
-      } else {
-        await serverQueue.current;
-        call.text(turn.itemId, content);
-      }
+      await serverQueue.current;
+      call.text(turn.itemId, content, savedTurn);
       setDraft("");
       await persist({ draftText: "" });
     } catch (cause) {

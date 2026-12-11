@@ -1,14 +1,14 @@
 import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
 import type { VoiceDevices } from "./browser";
 import { micLevel } from "./browser";
-import { logVoiceDebug, realtimeTurnDetection } from "./debug";
+import { logVoiceDebug } from "./debug";
 import { voiceStartResult, type VoiceEndReason } from "./protocol";
 import { VoiceIdleClock } from "./idle";
 import {
   summarizeVoiceBoard,
   VOICE_DIAGRAM_ITEM_PREFIX,
 } from "./board-summary";
-import { shouldReviewAnswer, voiceReviewResult } from "./review-protocol";
+import { completedReviewCalls, voiceReviewResult } from "./review-protocol";
 
 const openingGreeting = `Welcome to your ${INTERVIEW_LEVEL_CONFIG.mid.durationMinutes} minute system design interview. Design an AI assistant that answers employee questions from internal documents, cites sources, and respects access permissions. Think aloud and use the whiteboard. Where would you like to start?`;
 const openingInstructions = `For this response only, say exactly: "${openingGreeting}" Then wait.`;
@@ -29,20 +29,14 @@ type ReplyRequest = {
   typed: boolean;
   holding?: boolean;
 };
-type ReviewedAnswer = {
-  id: string;
-  text: string;
-  turnId?: string;
-  typed?: boolean;
-  saved?: Promise<boolean>;
-  boardSummary: () => string;
-};
-type DesignReply = {
-  typed?: TypedInput;
-  start?: () => void;
+type PendingReview = {
+  pending: boolean;
   stop?: () => void;
   holdingReady?: boolean;
-  question?: string | null;
+};
+type CandidateSave = {
+  result: Promise<string | null>;
+  resolve: (turnId: string | null | Promise<string | null>) => void;
 };
 
 function reportError(type: string, error?: unknown) {
@@ -102,17 +96,14 @@ export class VoiceCall {
   private diagramCount = 0;
   private diagramItem?: { id: string; text: string };
   private pendingDiagram?: string;
-  private designStage = false;
-  private manualSpeechReplies = false;
-  private automaticSpeech = new Set<string>();
-  private answered = new Set<string>();
-  private designQueue: DesignReply[] = [];
+  private phaseIndex = 0;
+  private latestCandidateId?: string;
+  private candidateSaves = new Map<string, CandidateSave>();
+  private handledReviewCalls = new Set<string>();
+  private review?: PendingReview;
+  private boardSummary = () => "";
   private holdingResponseId?: string;
-  private reviewerNoteId?: string;
   reviewingDesign = false;
-  get designStageStarted() {
-    return this.designStage;
-  }
   get speaking() {
     return this.playback !== undefined;
   }
@@ -146,23 +137,14 @@ export class VoiceCall {
             value.type === "conversation.item.input_audio_transcription.failed"
           )
             reportError(value.type, "error" in value ? value.error : undefined);
-          if (value.type === "session.updated") {
-            const config = realtimeTurnDetection(value);
-            if (
-              config &&
-              typeof config === "object" &&
-              "create_response" in config
-            )
-              this.manualSpeechReplies = config.create_response === false;
-          }
-          // A turn committed before the provider applies the switch already owns an automatic reply.
           if (
             value.type === "input_audio_buffer.committed" &&
-            !this.manualSpeechReplies &&
             "item_id" in value &&
             typeof value.item_id === "string"
-          )
-            this.automaticSpeech.add(value.item_id);
+          ) {
+            this.latestCandidateId = value.item_id;
+            this.candidateSave(value.item_id);
+          }
           const responseId =
             "response_id" in value && typeof value.response_id === "string"
               ? value.response_id
@@ -195,13 +177,6 @@ export class VoiceCall {
           }
           if (value.type === "response.done") {
             this.responding = false;
-            if (this.reviewerNoteId) {
-              this.send({
-                type: "conversation.item.delete",
-                item_id: this.reviewerNoteId,
-              });
-              this.reviewerNoteId = undefined;
-            }
             const response = "response" in value && value.response;
             if (
               response &&
@@ -209,7 +184,10 @@ export class VoiceCall {
               "status" in response &&
               response.status === "failed"
             ) {
-              if (!("id" in response) || response.id !== this.holdingResponseId)
+              if (
+                !this.review &&
+                (!("id" in response) || response.id !== this.holdingResponseId)
+              )
                 this.reviewingDesign = false;
               const details =
                 "status_details" in response && response.status_details;
@@ -220,12 +198,13 @@ export class VoiceCall {
                   : undefined,
               );
             }
+            this.startReview(response);
           }
 
           if (value.type === "output_audio_buffer.started") {
             if (
-              !this.holdingResponseId ||
-              responseId !== this.holdingResponseId
+              !this.review &&
+              (!this.holdingResponseId || responseId !== this.holdingResponseId)
             )
               this.reviewingDesign = false;
             clearTimeout(this.micResumeTimer);
@@ -260,7 +239,6 @@ export class VoiceCall {
             if (value.type === "input_audio_buffer.speech_stopped")
               this.candidateSpeaking = false;
             if (
-              !this.designStage &&
               !this.responding &&
               (value.type === "input_audio_buffer.speech_stopped" ||
                 value.type === "input_audio_buffer.committed")
@@ -324,9 +302,6 @@ export class VoiceCall {
   }
   private scheduleReply() {
     clearTimeout(this.replyTimer);
-    const design = this.designQueue[0];
-    const designReady =
-      design && (design.start || !design.stop || design.holdingReady);
     if (
       !this.connected ||
       this.closed ||
@@ -335,10 +310,11 @@ export class VoiceCall {
       this.responding ||
       this.speaking ||
       this.requestedReply ||
+      (this.review?.pending && !this.review.holdingReady) ||
       this.devices.channel.readyState !== "open" ||
       (this.openingRequested &&
         this.typedQueue.length === 0 &&
-        !designReady &&
+        !this.review &&
         !this.retryTypedReply)
     )
       return;
@@ -350,19 +326,10 @@ export class VoiceCall {
   }
   private requestReply() {
     const opening = !this.openingRequested;
-    const design =
-      !opening && !this.typedQueue.length && !this.retryTypedReply
-        ? this.designQueue[0]
-        : undefined;
-    if (design?.start) {
-      const start = design.start;
-      delete design.start;
-      start();
-      return;
-    }
-    if (design?.stop) {
-      if (design.holdingReady) {
-        design.holdingReady = false;
+    const review = opening ? undefined : this.review;
+    if (review?.pending) {
+      if (review.holdingReady) {
+        review.holdingReady = false;
         this.requestHoldingLine();
       }
       return;
@@ -370,20 +337,15 @@ export class VoiceCall {
     const request = {
       id: `shardling_reply_${++this.requestNumber}`,
       opening,
-      typed: !opening && (this.typedQueue.length > 0 || this.retryTypedReply),
+      typed:
+        !opening &&
+        !review &&
+        (this.typedQueue.length > 0 || this.retryTypedReply),
     };
     this.requestedReply = request;
     this.openingRequested = true;
-    if (design) {
-      this.designQueue.shift();
-      if (design.typed) this.sendTyped(design.typed);
-      if (design.question) {
-        this.reviewerNoteId = `shardling_reviewer_${this.requestNumber}`;
-        this.context(
-          `Reviewer note. Ask this in your own words: ${design.question}`,
-          this.reviewerNoteId,
-        );
-      }
+    if (review) {
+      this.review = undefined;
     } else if (!opening) {
       this.retryTypedReply = false;
       for (const input of this.typedQueue.splice(0)) this.sendTyped(input);
@@ -393,6 +355,7 @@ export class VoiceCall {
       event_id: request.id,
       response: {
         metadata: { client_request_id: request.id },
+        ...(review ? { tool_choice: "none" } : {}),
         ...(request.opening ? { instructions: openingInstructions } : {}),
       },
     });
@@ -414,6 +377,7 @@ export class VoiceCall {
     });
   }
   private sendTyped({ id, content }: TypedInput) {
+    this.latestCandidateId = id;
     this.send({
       type: "conversation.item.create",
       item: {
@@ -424,70 +388,100 @@ export class VoiceCall {
       },
     });
   }
-  beginDesignStage() {
-    if (this.closed || this.finishing || this.designStage) return;
-    this.designStage = true;
-    this.automaticReplyAt = 0;
-    this.disableAutomaticReplies();
+  setStage(phaseIndex: number, context: string) {
+    this.phaseIndex = phaseIndex;
+    this.context(context);
   }
-  answerAfterClarify(answer: ReviewedAnswer) {
-    if (
-      !this.designStage ||
-      this.closed ||
-      this.finishing ||
-      this.answered.has(answer.id) ||
-      (!answer.typed && this.automaticSpeech.has(answer.id))
-    )
+  private candidateSave(id: string) {
+    const existing = this.candidateSaves.get(id);
+    if (existing) return existing;
+    let resolve!: CandidateSave["resolve"];
+    const result = new Promise<string | null>((done) => {
+      resolve = done;
+    });
+    const save = { result, resolve };
+    this.candidateSaves.set(id, save);
+    return save;
+  }
+  saveSpokenCandidate(id: string, turnId?: string, saved?: Promise<boolean>) {
+    this.latestCandidateId ??= id;
+    this.candidateSave(id).resolve(
+      saved && turnId
+        ? saved.then(
+            (success) => (success ? turnId : null),
+            () => null,
+          )
+        : null,
+    );
+  }
+  private sendReviewOutput(callId: string, question: string | null) {
+    this.send({
+      type: "conversation.item.create",
+      item: {
+        type: "function_call_output",
+        call_id: callId,
+        output: question ?? "",
+      },
+    });
+  }
+  private startReview(response: unknown) {
+    if (this.closed || this.finishing) return;
+    const calls = completedReviewCalls(response).filter((id) => {
+      if (this.handledReviewCalls.has(id)) return false;
+      this.handledReviewCalls.add(id);
+      return true;
+    });
+    const callId = this.review ? undefined : calls.shift();
+    // If a new automatic turn calls the tool during an active review, resolve it without a second review.
+    for (const id of calls) this.sendReviewOutput(id, null);
+    if (!callId) return;
+    const review: PendingReview = { pending: true };
+    this.review = review;
+    this.automaticReplyAt = 0;
+    const save =
+      this.latestCandidateId && this.candidateSave(this.latestCandidateId);
+    if (this.phaseIndex === 0 || !save) {
+      review.pending = false;
+      this.sendReviewOutput(callId, null);
       return;
-    this.answered.add(answer.id);
-    const reply: DesignReply = {
-      typed: answer.typed ? { id: answer.id, content: answer.text } : undefined,
-    };
+    }
     const controller = new AbortController();
     let holdingTimer: ReturnType<typeof setTimeout> | undefined;
     const finish = (question: string | null) => {
-      if (!reply.stop) return;
       clearTimeout(budgetTimer);
       clearTimeout(holdingTimer);
-      delete reply.start;
-      delete reply.stop;
-      reply.holdingReady = false;
-      reply.question = question;
+      if (this.review !== review || !review.pending) return;
+      review.pending = false;
+      review.holdingReady = false;
+      delete review.stop;
+      this.sendReviewOutput(callId, question);
       this.scheduleReply();
     };
-    reply.stop = () => {
+    review.stop = () => {
       controller.abort();
       finish(null);
     };
-    const budgetTimer = setTimeout(reply.stop, designReplyBudgetMs);
-    reply.start = () => {
-      void (async () => {
-        const saved = await answer.saved;
-        if (
-          !saved ||
-          !answer.turnId ||
-          !shouldReviewAnswer(answer.text) ||
-          controller.signal.aborted
-        )
-          return null;
-        this.reviewingDesign = true;
-        holdingTimer = setTimeout(() => {
-          reply.holdingReady = true;
-          this.scheduleReply();
-        }, holdingLineDelayMs);
-        const response = await this.post(
-          "review",
-          { turnId: answer.turnId, boardSummary: answer.boardSummary() },
-          controller.signal,
-        );
-        return voiceReviewResult.parse(await response.json()).question;
-      })().then(finish, () => finish(null));
-    };
-    this.designQueue.push(reply);
-    this.scheduleReply();
+    const budgetTimer = setTimeout(review.stop, designReplyBudgetMs);
+    void (async () => {
+      const turnId = await save.result;
+      if (!turnId || controller.signal.aborted) return null;
+      this.reviewingDesign = true;
+      holdingTimer = setTimeout(() => {
+        review.holdingReady = true;
+        this.scheduleReply();
+      }, holdingLineDelayMs);
+      const response = await this.post(
+        "review",
+        { turnId, boardSummary: this.boardSummary() },
+        controller.signal,
+      );
+      return voiceReviewResult.parse(await response.json()).question;
+    })().then(finish, () => finish(null));
   }
-  private stopDesignReviews() {
-    for (const reply of this.designQueue.splice(0)) reply.stop?.();
+  private stopReview() {
+    const review = this.review;
+    this.review = undefined;
+    review?.stop?.();
     this.reviewingDesign = false;
   }
   private resumeAudio() {
@@ -500,9 +494,10 @@ export class VoiceCall {
     if (this.sink) this.sink(event);
     else if (this.buffered.length < 200) this.buffered.push(event);
   }
-  subscribe(sink: (event: unknown) => void) {
+  subscribe(sink: (event: unknown) => void, boardSummary = () => "") {
     clearTimeout(this.disposeTimer);
     this.sink = sink;
+    this.boardSummary = boardSummary;
     for (const event of this.buffered.splice(0)) sink(event);
     return () => {
       this.sink = undefined;
@@ -569,7 +564,7 @@ export class VoiceCall {
     this.finishing = true;
     clearTimeout(this.replyTimer);
     clearTimeout(this.diagramTimer);
-    this.stopDesignReviews();
+    this.stopReview();
     this.mute(true);
     this.devices.speaker.pause();
     this.disableAutomaticReplies();
@@ -594,16 +589,23 @@ export class VoiceCall {
       },
     });
   }
-  text(id: string, content: string) {
+  text(id: string, content: string, saved?: Promise<boolean>) {
     if (this.closed || this.finishing) return;
+    this.candidateSave(id).resolve(
+      saved
+        ? saved.then(
+            (success) => (success ? id : null),
+            () => null,
+          )
+        : null,
+    );
     this.typedQueue.push({ id, content });
     this.scheduleReply();
   }
-  context(text: string, id?: string) {
+  private context(text: string) {
     this.send({
       type: "conversation.item.create",
       item: {
-        ...(id ? { id } : {}),
         type: "message",
         role: "system",
         content: [{ type: "input_text", text }],
@@ -664,7 +666,7 @@ export class VoiceCall {
     clearTimeout(this.replyTimer);
     clearTimeout(this.micResumeTimer);
     clearTimeout(this.diagramTimer);
-    this.stopDesignReviews();
+    this.stopReview();
     this.micResumeTimer = undefined;
     this.playback = undefined;
     this.devices.close();

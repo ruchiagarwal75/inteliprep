@@ -64,9 +64,8 @@ The official docs were reachable during implementation:
   instead sends SDP through our server to `POST /v1/realtime/calls`. It saves
   the provider call ID and returns only the SDP answer and public mock state.
   The browser receives no OpenAI key. See [WebRTC setup](https://developers.openai.com/api/docs/guides/realtime-webrtc).
-- Semantic VAD uses `eagerness: medium` and `interrupt_response: false`.
-  `create_response` is enabled during Clarify. After Clarify, the browser
-  disables automatic replies and requests each reply itself. Headset noise reduction uses
+- Semantic VAD uses `eagerness: medium`, `interrupt_response: false` and
+  `create_response: true` throughout the call. Headset noise reduction uses
   `audio.input.noise_reduction.type: near_field`. See
   [VAD configuration](https://developers.openai.com/api/docs/guides/realtime-vad)
   and [call configuration](https://developers.openai.com/api/reference/resources/realtime/subresources/calls/methods/create).
@@ -198,13 +197,12 @@ with the user role and the label `Candidate diagram (untrusted content)`.
 Board updates only supply context. The interviewer uses the current labels
 when discussing the candidate's design.
 
-After the server advances the interview past Clarify, the browser sets
-`create_response: false`. The turn already committed in Clarify keeps its
-automatic reply. For each later spoken or typed answer, the browser waits
-for the server to save the turn. Answers of at least eight words are eligible
-for review. The request carries the saved turn ID and latest diagram text.
-The review uses the saved transcript, current server stage and private rubric
-criteria as text.
+After Clarify, the interviewer calls `review_design` silently when the candidate
+finishes a complete explanation or asks what to cover next. While the candidate
+is still explaining or drawing, the interviewer gives a brief acknowledgment.
+The browser waits for the latest candidate turn to save and sends its ID and
+the latest diagram text to the review route. The reviewer uses the saved
+transcript, current server stage and private rubric criteria as text.
 
 The server checks ownership, active connection, stage and deadline. The route
 permits eight requests per minute, 120 per hour and 240 per day per account.
@@ -215,29 +213,31 @@ with the operator database connection before testing a deployment with Phase B.
 
 The optional server variable `VOICE_REVIEW_MODEL` defaults to `gpt-6.2-sol`.
 Reviews use the existing `OPENAI_VOICE_API_KEY`, low reasoning, an 18-second
-model timeout and zero retries. The browser allows 20 seconds from the time it
-queues the answer, including the transcript save. The server validates that the question contains
-an exact phrase grounded in the candidate's transcript or diagram. It logs the
+model timeout and zero retries. The browser allows 20 seconds from the tool
+call, including the transcript save. The server validates that the question
+contains an exact phrase from the candidate's own transcript. It logs the
 model, token counts, latency and outcome.
 
 The call bar shows “Reviewing your design...” until the actual reply starts.
 Four seconds into a pending review request the interviewer can play one short
 holding line. Holding lines stay out of the reviewer and grading transcript.
-The browser sends a valid question as
-a private note for the next reply and removes it after the response. Short
-answers, review errors, timeouts, ungrounded outputs and transcription
-failures get a normal reply. The screen timer keeps the existing schedule.
+The browser returns the question as the tool output, then requests one reply.
+Clarify calls, review errors, timeouts, ungrounded outputs and transcription
+failures return empty output. After Clarify, the interviewer uses the empty
+result to ask what the candidate would like to go deeper on. The screen timer
+keeps the existing schedule.
 
 ### Phase B Preview checklist
 
 1. In a voice mock, draw and relabel components or arrows. Pause for five
    seconds and confirm the next discussion uses the current labels. Drawing
    alone should leave the interviewer quiet.
-2. Ask a question in Clarify and confirm the normal reply. After moving to
-   Draw and explain, speak an answer of eight or more words, then try a typed
-   answer. Check for the review status and one grounded follow-up each.
-3. Give a short answer after Clarify. Check for a single reply without the
-   review status. Confirm the timer, Mute mic, End call and scorecard work.
+2. Ask a question in Clarify and confirm the interviewer answers only what you
+   asked. Start describing a design and check that it acknowledges your turn
+   without probing.
+3. After Clarify, finish a walkthrough or ask what to cover next. Check for
+   the review status and one grounded follow-up. Confirm the timer, Mute mic,
+   End call and scorecard work.
 4. Open a text interview and send a turn with a diagram. Confirm the normal
    text reply and diagram context.
 

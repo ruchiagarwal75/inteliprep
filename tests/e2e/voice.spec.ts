@@ -26,9 +26,10 @@ async function fakeDevices(
   page: import("@playwright/test").Page,
   blocked = false,
   iceFails = false,
+  reviewOnReply?: number,
 ) {
   await page.addInitScript(
-    ({ blocked, iceFails }) => {
+    ({ blocked, iceFails, reviewOnReply }) => {
       const state: Window["voiceTest"] = {
         commands: [],
         emit: () => {},
@@ -92,6 +93,24 @@ async function fakeDevices(
               type: "response.created",
               response: { id: responseId, metadata: response.metadata },
             });
+            if (this.number === reviewOnReply) {
+              this.emit({
+                type: "response.done",
+                response: {
+                  id: responseId,
+                  status: "completed",
+                  output: [
+                    {
+                      type: "function_call",
+                      name: "review_design",
+                      call_id: "mock_review",
+                      arguments: "{}",
+                    },
+                  ],
+                },
+              });
+              return;
+            }
             this.emit({
               type: "conversation.item.created",
               item: { id, role: "assistant" },
@@ -181,7 +200,7 @@ async function fakeDevices(
       }
       Object.defineProperty(window, "RTCPeerConnection", { value: Peer });
     },
-    { blocked, iceFails },
+    { blocked, iceFails, reviewOnReply },
   );
 }
 async function mockCall(
@@ -277,12 +296,12 @@ async function mockCall(
   });
   return turns;
 }
-test("reviews a saved typed answer after Clarify and shows activity until playback", async ({
+test("reviews a saved typed answer on a tool call after Clarify and shows activity until playback", async ({
   page,
   context,
 }) => {
   await signIn(context, "voiceQa");
-  await fakeDevices(page);
+  await fakeDevices(page, false, false, 3);
   const turns = await mockCall(page, true);
   const reviewReady = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -341,7 +360,7 @@ test("reviews a saved typed answer after Clarify and shows activity until playba
           (command) => command.type === "response.create",
         ).length,
     ),
-  ).toBe(3);
+  ).toBe(4);
 });
 
 test("voice entry and session reload allow the microphone in a fresh document", async ({

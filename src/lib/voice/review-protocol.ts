@@ -3,6 +3,18 @@ import { VOICE_BOARD_LIMIT } from "./board-summary";
 
 export const VOICE_REVIEW_LIMIT = 60;
 export const VOICE_REVIEW_TIMEOUT_MS = 18000;
+export const VOICE_REVIEW_TOOL = {
+  type: "function",
+  name: "review_design",
+  description:
+    "Call silently after Clarify, when the candidate finishes a complete design explanation or asks what to cover next. Returns one follow-up question or empty text.",
+  parameters: {
+    type: "object",
+    properties: {},
+    required: [],
+    additionalProperties: false,
+  },
+} as const;
 export const voiceReviewQuestion = z
   .string()
   .trim()
@@ -16,8 +28,21 @@ export const voiceReviewResult = z.object({
   question: voiceReviewQuestion.nullable(),
 });
 
-export function shouldReviewAnswer(text: string) {
-  return (
-    (text.match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu)?.length ?? 0) >= 8
-  );
+const completedResponse = z.object({
+  status: z.literal("completed"),
+  output: z.array(z.unknown()),
+});
+const reviewCall = z.object({
+  type: z.literal("function_call"),
+  name: z.literal(VOICE_REVIEW_TOOL.name),
+  call_id: z.string().min(1).max(180),
+});
+
+export function completedReviewCalls(input: unknown) {
+  const response = completedResponse.safeParse(input);
+  if (!response.success) return [];
+  return response.data.output.flatMap((item) => {
+    const parsed = reviewCall.safeParse(item);
+    return parsed.success ? [parsed.data.call_id] : [];
+  });
 }

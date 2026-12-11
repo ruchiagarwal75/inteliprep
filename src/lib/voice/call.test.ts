@@ -15,6 +15,8 @@ type Command = {
     id: string;
     role: string;
     content: { type: string; text: string }[];
+    call_id?: string;
+    output?: string;
   };
   session?: unknown;
   response?: { metadata: Record<string, string>; instructions?: string };
@@ -42,14 +44,14 @@ function fixture() {
       : Response.json({}),
   );
   const call = new VoiceCall(devices, request, "mock");
+  call.subscribe(() => {}, boardSummary);
   const emit = (event: unknown) =>
     channel.onmessage?.(
       new MessageEvent("message", { data: JSON.stringify(event) }),
     );
   const replies = () =>
     commands.filter(({ type }) => type === "response.create");
-  const notes = () =>
-    commands.filter(({ item }) => item?.id.startsWith("shardling_reviewer_"));
+  const outputs = () => commands.filter(({ item }) => item?.call_id);
   const reviews = () =>
     request.mock.calls.filter(([url]) => String(url).endsWith("/review"));
   let replyNumber = 0;
@@ -80,35 +82,43 @@ function fixture() {
     finishAudio();
     commands.length = 0;
   };
-  const startDesign = () => {
-    call.beginDesignStage();
-    emit({ type: "session.updated", session: commands.at(-1)?.session });
-  };
-  const say = (
-    id: string,
-    options: Partial<Parameters<VoiceCall["answerAfterClarify"]>[0]> = {},
-  ) =>
-    call.answerAfterClarify({
-      id,
-      text: answer,
-      turnId: id,
-      saved: Promise.resolve(true),
-      boardSummary,
-      ...options,
+  const startDesign = () =>
+    call.setStage(1, "Current interview stage: Draw and explain.");
+  const commitSpeech = (id: string) =>
+    emit({ type: "input_audio_buffer.committed", item_id: id });
+  const saveSpeech = (id: string, saved = Promise.resolve(true), root = id) =>
+    call.saveSpokenCandidate(id, root, saved);
+  const tool = (callId = "call_design") =>
+    emit({
+      type: "response.done",
+      response: {
+        id: "tool_response",
+        status: "completed",
+        output: [
+          {
+            type: "function_call",
+            name: "review_design",
+            call_id: callId,
+            arguments: "{}",
+          },
+        ],
+      },
     });
   return {
     call,
     commands,
     emit,
     replies,
-    notes,
+    outputs,
     reviews,
     request,
     open,
     startDesign,
     startAudio,
     finishAudio,
-    say,
+    commitSpeech,
+    saveSpeech,
+    tool,
   };
 }
 
@@ -206,201 +216,216 @@ it("caps the scene graph summary at 1,500 characters", () => {
   expect(text).toContain("[Additional diagram text omitted.]");
 });
 
-it("keeps automatic replies for Clarify and reviews a design answer only after its save", async () => {
+it("keeps automatic replies and sends no review for mid-walkthrough turns", async () => {
   const {
     commands,
+    commitSpeech,
     emit,
-    notes,
     open,
+    outputs,
     replies,
     reviews,
-    say,
+    saveSpeech,
     startDesign,
-    startAudio,
-    finishAudio,
-    call,
   } = fixture();
   await open();
-  emit({ type: "input_audio_buffer.committed", item_id: "clarify" });
-  say("clarify");
   startDesign();
-  expect(commands[0]).toMatchObject({
-    type: "session.update",
-    session: {
-      audio: {
-        input: {
-          turn_detection: { create_response: false, interrupt_response: false },
-        },
+  for (const id of ["still-drawing", "next-sentence"]) {
+    commitSpeech(id);
+    saveSpeech(id);
+    emit({
+      type: "response.done",
+      response: {
+        id: `resp-${id}`,
+        status: "completed",
+        output: [{ type: "message", role: "assistant" }],
       },
-    },
-  });
-  say("clarify");
+    });
+  }
   await vi.runAllTimersAsync();
   expect(reviews()).toHaveLength(0);
   expect(replies()).toHaveLength(0);
+  expect(outputs()).toHaveLength(0);
+  expect(commands.some(({ type }) => type === "session.update")).toBe(false);
+});
 
-  const save = Promise.withResolvers<boolean>();
-  emit({ type: "input_audio_buffer.committed", item_id: "design" });
-  say("design", { saved: save.promise });
-  await vi.advanceTimersByTimeAsync(0);
+it("waits for late transcription and its save, then handles the function call once", async () => {
+  const {
+    commands,
+    commitSpeech,
+    open,
+    outputs,
+    replies,
+    reviews,
+    saveSpeech,
+    startDesign,
+    tool,
+  } = fixture();
+  await open();
+  startDesign();
+  commitSpeech("latest");
+  tool();
+  await vi.advanceTimersByTimeAsync(100);
   expect(reviews()).toHaveLength(0);
-  expect(replies()).toHaveLength(0);
+  const save = Promise.withResolvers<boolean>();
+  saveSpeech("latest", save.promise, "merged-candidate-turn");
+  await vi.advanceTimersByTimeAsync(100);
+  expect(reviews()).toHaveLength(0);
   save.resolve(true);
   await vi.runAllTimersAsync();
   expect(reviews()).toHaveLength(1);
   expect(reviews()[0][0]).toBe("/api/voice/session/mock/review");
   expect(JSON.parse(String(reviews()[0][1]?.body))).toEqual({
-    turnId: "design",
+    turnId: "merged-candidate-turn",
     boardSummary: boardSummary(),
   });
-  expect(notes()).toMatchObject([
+  expect(outputs()).toMatchObject([
     {
       item: {
-        role: "system",
-        content: [
-          { text: `Reviewer note. Ask this in your own words: ${question}` },
-        ],
+        type: "function_call_output",
+        call_id: "call_design",
+        output: question,
       },
     },
   ]);
-  expect(commands.at(-2)).toBe(notes()[0]);
-  expect(commands.at(-1)).toBe(replies()[0]);
-  expect(call.reviewingDesign).toBe(true);
-  startAudio();
-  expect(call.reviewingDesign).toBe(false);
-  finishAudio();
-  expect(commands.at(-1)).toEqual({
-    type: "conversation.item.delete",
-    item_id: notes()[0].item?.id,
-  });
-  say("design");
+  expect(commands.at(-2)).toBe(outputs()[0]);
+  expect(replies()).toMatchObject([{ response: { tool_choice: "none" } }]);
+  tool();
   await vi.runAllTimersAsync();
+  expect(reviews()).toHaveLength(1);
+  expect(outputs()).toHaveLength(1);
   expect(replies()).toHaveLength(1);
 });
 
-it.each([
-  { text: "I'd keep the current index", saved: Promise.resolve(true) },
-  { text: answer, saved: Promise.resolve(false) },
-])(
-  "replies once without review when the answer is short or its save fails",
-  async (options) => {
-    const { notes, open, replies, reviews, say, startDesign } = fixture();
-    await open();
-    startDesign();
-    say("short", options);
-    await vi.runAllTimersAsync();
-    expect(reviews()).toHaveLength(0);
-    expect(notes()).toHaveLength(0);
-    expect(replies()).toHaveLength(1);
-  },
-);
-
-it("replies once after a failed transcription with no transcript turn or note", async () => {
-  const { call, notes, open, replies, reviews, startDesign } = fixture();
+it("returns an empty tool result immediately during Clarify without making a review request", async () => {
+  const { commitSpeech, open, outputs, replies, reviews, saveSpeech, tool } =
+    fixture();
   await open();
-  startDesign();
-  const transcript = new VoiceTranscript();
-  const event = {
-    type: "conversation.item.input_audio_transcription.failed",
-    item_id: "failed-asr",
-  };
-  for (let i = 0; i < 2; i++) {
-    const result = transcript.accept(event);
-    expect(result.turns).toHaveLength(0);
-    expect(result.speech).toBeDefined();
-    if (result.speech)
-      call.answerAfterClarify({ ...result.speech, boardSummary });
-  }
+  commitSpeech("clarify");
+  saveSpeech("clarify");
+  tool();
+  expect(outputs()).toMatchObject([
+    { item: { type: "function_call_output", output: "" } },
+  ]);
   await vi.runAllTimersAsync();
   expect(reviews()).toHaveLength(0);
-  expect(notes()).toHaveLength(0);
   expect(replies()).toHaveLength(1);
 });
 
-it.each(["error", "invalid", "neutral"] as const)(
-  "replies exactly once when review returns %s",
-  async (outcome) => {
-    const { notes, open, replies, request, reviews, say, startDesign } =
-      fixture();
-    await open();
-    startDesign();
-    request.mockImplementationOnce(async () => {
-      if (outcome === "error")
-        return new Response("Unavailable", { status: 503 });
-      return Response.json({
-        question: outcome === "invalid" ? "invalid" : null,
-      });
-    });
-    say("fallback");
-    await vi.runAllTimersAsync();
-    expect(reviews()).toHaveLength(1);
-    expect(notes()).toHaveLength(0);
-    expect(replies()).toHaveLength(1);
-  },
-);
-
-it("queues typed design replies separately and waits for the prior audio to finish", async () => {
+it("reviews a saved typed answer only when the interviewer calls the tool", async () => {
   const {
+    call,
     commands,
     open,
+    outputs,
     replies,
     reviews,
-    say,
     startDesign,
     startAudio,
     finishAudio,
+    tool,
   } = fixture();
   await open();
   startDesign();
-  say("first-typed", { typed: true });
-  say("second-typed", { typed: true });
-  await vi.advanceTimersByTimeAsync(100);
-  expect(
-    commands.find(({ item }) => item?.id === "first-typed")?.item,
-  ).toMatchObject({
-    role: "user",
-    content: [{ text: answer }],
-  });
-  expect(reviews()).toHaveLength(1);
-  startAudio();
-  await vi.advanceTimersByTimeAsync(100);
-  expect(replies()).toHaveLength(1);
-  finishAudio();
+  call.text("typed", answer, Promise.resolve(true));
   await vi.runAllTimersAsync();
-  expect(commands.some(({ item }) => item?.id === "second-typed")).toBe(true);
-  expect(reviews()).toHaveLength(2);
+  expect(commands.find(({ item }) => item?.id === "typed")?.item).toMatchObject(
+    {
+      role: "user",
+      content: [{ text: answer }],
+    },
+  );
+  expect(reviews()).toHaveLength(0);
+  expect(replies()).toHaveLength(1);
+  startAudio();
+  finishAudio();
+  tool();
+  await vi.runAllTimersAsync();
+  expect(JSON.parse(String(reviews()[0][1]?.body))).toMatchObject({
+    turnId: "typed",
+  });
+  expect(outputs()).toHaveLength(1);
   expect(replies()).toHaveLength(2);
 });
 
-it("gives one real reply and no holding line when the review returns before four seconds", async () => {
-  const { notes, open, replies, request, say, startDesign } = fixture();
+it.each([
+  "failed-save",
+  "failed-transcription",
+  "empty",
+  "error",
+  "invalid",
+] as const)("sends an empty result and one reply on %s", async (outcome) => {
+  const {
+    call,
+    commitSpeech,
+    open,
+    outputs,
+    replies,
+    request,
+    reviews,
+    saveSpeech,
+    startDesign,
+    tool,
+  } = fixture();
+  await open();
+  startDesign();
+  commitSpeech("candidate");
+  if (outcome === "failed-transcription") call.saveSpokenCandidate("candidate");
+  else saveSpeech("candidate", Promise.resolve(outcome !== "failed-save"));
+  request.mockImplementationOnce(async () =>
+    outcome === "error"
+      ? new Response("Unavailable", { status: 503 })
+      : Response.json({ question: outcome === "invalid" ? "invalid" : null }),
+  );
+  tool();
+  await vi.runAllTimersAsync();
+  expect(reviews()).toHaveLength(outcome.startsWith("failed-") ? 0 : 1);
+  expect(outputs()).toMatchObject([{ item: { output: "" } }]);
+  expect(replies()).toHaveLength(1);
+});
+
+it("gives one response without a holding line when a review finishes within four seconds", async () => {
+  const {
+    commitSpeech,
+    open,
+    outputs,
+    replies,
+    request,
+    saveSpeech,
+    startDesign,
+    tool,
+  } = fixture();
   await open();
   startDesign();
   const review = Promise.withResolvers<Response>();
   request.mockReturnValueOnce(review.promise);
-  say("fast");
+  commitSpeech("fast");
+  saveSpeech("fast");
+  tool();
   await vi.advanceTimersByTimeAsync(3900);
   expect(replies()).toHaveLength(0);
   review.resolve(Response.json({ question }));
   await vi.runAllTimersAsync();
-  expect(notes()).toHaveLength(1);
+  expect(outputs()).toMatchObject([{ item: { output: question } }]);
   expect(
-    replies().map((command) => command.response?.metadata.voice_holding),
+    replies().map(({ response }) => response?.metadata.voice_holding),
   ).toEqual([undefined]);
 });
 
-it("plays one holding line, keeps it out of the transcript and waits for playback before the real reply", async () => {
+it("keeps the holding line out of the transcript and waits for playback before replying to the tool", async () => {
   const {
     call,
+    commitSpeech,
     emit,
-    notes,
+    finishAudio,
     open,
+    outputs,
     replies,
     request,
-    say,
+    saveSpeech,
     startAudio,
-    finishAudio,
     startDesign,
+    tool,
   } = fixture();
   await open();
   startDesign();
@@ -408,10 +433,12 @@ it("plays one holding line, keeps it out of the transcript and waits for playbac
   const saved: string[] = [];
   call.subscribe((event) => {
     for (const turn of transcript.accept(event).turns) saved.push(turn.content);
-  });
+  }, boardSummary);
   const review = Promise.withResolvers<Response>();
   request.mockReturnValueOnce(review.promise);
-  say("slow");
+  commitSpeech("slow");
+  saveSpeech("slow");
+  tool();
   await vi.advanceTimersByTimeAsync(3999);
   expect(replies()).toHaveLength(0);
   await vi.advanceTimersByTimeAsync(2);
@@ -447,14 +474,13 @@ it("plays one holding line, keeps it out of the transcript and waits for playbac
   });
   review.resolve(Response.json({ question }));
   await vi.runAllTimersAsync();
+  expect(outputs()).toMatchObject([{ item: { output: question } }]);
   expect(replies()).toHaveLength(1);
-  expect(notes()).toHaveLength(0);
   expect(transcript.live()).toHaveLength(0);
 
   emit({ type: "output_audio_buffer.stopped", response_id: holdingId });
   await vi.runAllTimersAsync();
   expect(replies()).toHaveLength(2);
-  expect(notes()).toHaveLength(1);
   expect(call.reviewingDesign).toBe(true);
   const realId = startAudio();
   expect(call.reviewingDesign).toBe(false);
@@ -468,61 +494,74 @@ it("plays one holding line, keeps it out of the transcript and waits for playbac
   expect(saved).toEqual([question]);
 });
 
-it("aborts at 20 seconds across the save and review and sends one real reply with no note", async () => {
+it("aborts at 20 seconds across saving and review and returns one empty result", async () => {
   const {
-    notes,
+    commitSpeech,
+    finishAudio,
     open,
+    outputs,
     replies,
     request,
     reviews,
-    say,
+    saveSpeech,
     startAudio,
-    finishAudio,
     startDesign,
+    tool,
   } = fixture();
   await open();
   startDesign();
   const save = Promise.withResolvers<boolean>();
   const review = Promise.withResolvers<Response>();
   request.mockReturnValueOnce(review.promise);
-  say("deadline", { saved: save.promise });
+  commitSpeech("deadline");
+  saveSpeech("deadline", save.promise);
+  tool();
   await vi.advanceTimersByTimeAsync(3000);
   expect(reviews()).toHaveLength(0);
   save.resolve(true);
-  await vi.advanceTimersByTimeAsync(15999);
+  await vi.advanceTimersByTimeAsync(16999);
   expect(replies()).toHaveLength(1);
   expect(replies()[0].response?.metadata.voice_holding).toBe("true");
   startAudio();
   const signal = reviews()[0][1]?.signal;
   expect(signal?.aborted).toBe(false);
-  await vi.advanceTimersByTimeAsync(1000);
-  expect(signal?.aborted).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
   expect(signal?.aborted).toBe(true);
+  expect(outputs()).toMatchObject([{ item: { output: "" } }]);
   expect(replies()).toHaveLength(1);
   finishAudio();
   await vi.runAllTimersAsync();
   expect(replies()).toHaveLength(2);
-  expect(notes()).toHaveLength(0);
   review.resolve(Response.json({ question }));
   await vi.runAllTimersAsync();
+  expect(outputs()).toHaveLength(1);
   expect(replies()).toHaveLength(2);
-  expect(notes()).toHaveLength(0);
 });
 
-it("responds at the same deadline when a save stays pending and ignores the late save", async () => {
-  const { notes, open, replies, reviews, say, startDesign } = fixture();
+it("returns empty at the same deadline when the candidate save stays pending", async () => {
+  const {
+    commitSpeech,
+    open,
+    outputs,
+    replies,
+    reviews,
+    saveSpeech,
+    startDesign,
+    tool,
+  } = fixture();
   await open();
   startDesign();
   const save = Promise.withResolvers<boolean>();
-  say("stalled-save", { saved: save.promise });
+  commitSpeech("stalled");
+  saveSpeech("stalled", save.promise);
+  tool();
   await vi.advanceTimersByTimeAsync(19999);
   expect(replies()).toHaveLength(0);
   await vi.advanceTimersByTimeAsync(2);
+  expect(outputs()).toMatchObject([{ item: { output: "" } }]);
   expect(replies()).toHaveLength(1);
   save.resolve(true);
   await vi.runAllTimersAsync();
   expect(reviews()).toHaveLength(0);
-  expect(notes()).toHaveLength(0);
   expect(replies()).toHaveLength(1);
 });

@@ -3,7 +3,7 @@ function field(value: unknown, key: string): unknown {
     return Reflect.get(value, key);
 }
 
-export function realtimeTurnDetection(event: unknown): unknown {
+function realtimeTurnDetection(event: unknown): unknown {
   const audio = field(field(event, "session"), "audio");
   return field(field(audio, "input"), "turn_detection");
 }
