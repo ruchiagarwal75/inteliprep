@@ -1,5 +1,43 @@
 import { expect, it } from "vitest";
 import { VoiceTranscript, VoiceTranscriptLimit } from "./transcript";
+import { VOICE_TRANSCRIPTION_HINT } from "./transcription-hint";
+
+it.each([
+  VOICE_TRANSCRIPTION_HINT,
+  VOICE_TRANSCRIPTION_HINT.split(": ")[1].toLowerCase().replaceAll(",", ""),
+])(
+  "drops transcription hint echoes from the saved and recovered transcript",
+  (echo) => {
+    const transcript = new VoiceTranscript();
+    const item_id = "pause";
+    transcript.accept({ type: "input_audio_buffer.committed", item_id });
+    transcript.accept({
+      type: "conversation.item.input_audio_transcription.delta",
+      item_id,
+      delta: "RAG",
+    });
+    expect(
+      transcript.accept({
+        type: "conversation.item.input_audio_transcription.completed",
+        item_id,
+        transcript: echo,
+      }),
+    ).toMatchObject({
+      turns: [],
+      type: "conversation.item.input_audio_transcription.failed",
+    });
+    expect(transcript.pendingUser()).toEqual([]);
+    expect(transcript.hasPendingUser()).toBe(false);
+    expect(transcript.live()).toEqual([]);
+    expect(
+      transcript.accept({
+        type: "conversation.item.input_audio_transcription.completed",
+        item_id: "answer",
+        transcript: "The RAG retriever uses embeddings stored in a vector DB.",
+      }).turns,
+    ).toHaveLength(1);
+  },
+);
 it("waits for playback, excludes unheard words on interruption and ignores the later generated transcript", () => {
   const transcript = new VoiceTranscript();
   transcript.accept({

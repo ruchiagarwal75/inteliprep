@@ -5,6 +5,7 @@ import type { ChatMessage } from "@/lib/chat";
 import { VOICE_TURN_CAP, voiceTranscriptStatus } from "./limits";
 import { MAX_TRANSCRIPT_BYTES } from "../transcript-limits";
 import { latestVoiceTurns } from "./limits";
+import { isTranscriptionHintEcho } from "./transcription-hint";
 export class VoiceTranscriptLimit extends Error {}
 const eventSchema = z.object({
   type: z.string(),
@@ -244,14 +245,23 @@ export class VoiceTranscript {
       return { turns, type: event.type };
     if (
       id &&
-      event.type === "conversation.item.input_audio_transcription.failed"
+      (event.type === "conversation.item.input_audio_transcription.failed" ||
+        (event.type ===
+          "conversation.item.input_audio_transcription.completed" &&
+          isTranscriptionHintEcho(
+            event.transcript ?? this.items.get(id)?.text ?? "",
+          )))
     ) {
       const item = this.items.get(id);
       if (!item || (item.role === "user" && !item.sent)) {
         this.items.delete(id);
         this.failedTranscriptions.add(id);
       }
-      return { turns, type: event.type, speech: { id, text: "" } };
+      return {
+        turns,
+        type: "conversation.item.input_audio_transcription.failed",
+        speech: { id, text: "" },
+      };
     }
     if (id && this.failedTranscriptions.has(id)) return { turns };
     if (

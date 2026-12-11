@@ -2,6 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { ApiRequestError } from "@/lib/api-request";
 import { voiceInstructions } from "./instructions";
+import { VOICE_TRANSCRIPTION_HINT } from "./transcription-hint";
 export function voiceProviderSettings() {
   const key = process.env.OPENAI_VOICE_API_KEY;
   if (!key?.trim() || (process.env.CRON_SECRET?.length ?? 0) < 32)
@@ -45,8 +46,7 @@ export function voiceSessionConfiguration() {
         transcription: {
           model: "gpt-4o-mini-transcribe",
           language: "en",
-          prompt:
-            "Technical vocabulary: RAG, embeddings, vector DB, reranker, chunking, BM25, Kafka, Redis, QPS, p99, sharding, idempotency.",
+          prompt: VOICE_TRANSCRIPTION_HINT,
         },
         turn_detection: {
           type: "semantic_vad",
