@@ -214,13 +214,16 @@ timed-out reviews. Apply
 with the operator database connection before testing a deployment with Phase B.
 
 The optional server variable `VOICE_REVIEW_MODEL` defaults to `gpt-6.2-sol`.
-Reviews use the existing `OPENAI_VOICE_API_KEY`, low reasoning, an eight-second
-model timeout and zero retries. The server validates that the question contains
+Reviews use the existing `OPENAI_VOICE_API_KEY`, low reasoning, an 18-second
+model timeout and zero retries. The browser allows 20 seconds from the time it
+queues the answer, including the transcript save. The server validates that the question contains
 an exact phrase grounded in the candidate's transcript or diagram. It logs the
 model, token counts, latency and outcome.
 
-The call bar shows “Reviewing your design...” when a review starts and
-clears it when interviewer audio starts. The browser sends a valid question as
+The call bar shows “Reviewing your design...” until the actual reply starts.
+Four seconds into a pending review request the interviewer can play one short
+holding line. Holding lines stay out of the reviewer and grading transcript.
+The browser sends a valid question as
 a private note for the next reply and removes it after the response. Short
 answers, review errors, timeouts, ungrounded outputs and transcription
 failures get a normal reply. The screen timer keeps the existing schedule.

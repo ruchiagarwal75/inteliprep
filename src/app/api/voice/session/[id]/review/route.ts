@@ -5,6 +5,7 @@ import { reviewVoiceAnswer } from "@/lib/voice/review";
 import { voiceReviewInput } from "@/lib/voice/review-protocol";
 
 export const runtime = "nodejs";
+export const maxDuration = 25;
 export const POST = voiceApi(
   "voiceReview",
   "/api/voice/session/review",

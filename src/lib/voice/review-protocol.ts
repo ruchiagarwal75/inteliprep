@@ -2,7 +2,7 @@ import { z } from "zod";
 import { VOICE_BOARD_LIMIT } from "./board-summary";
 
 export const VOICE_REVIEW_LIMIT = 60;
-export const VOICE_REVIEW_TIMEOUT_MS = 8000;
+export const VOICE_REVIEW_TIMEOUT_MS = 18000;
 export const voiceReviewQuestion = z
   .string()
   .trim()

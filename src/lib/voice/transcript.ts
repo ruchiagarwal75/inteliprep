@@ -27,6 +27,7 @@ const eventSchema = z.object({
   response: z
     .object({
       id: z.string().optional(),
+      metadata: z.object({ voice_holding: z.string().optional() }).nullish(),
       usage: z
         .object({
           input_token_details: z
@@ -71,6 +72,7 @@ type Item = {
 export class VoiceTranscript {
   private items = new Map<string, Item>();
   private failedTranscriptions = new Set<string>();
+  private holdingResponses = new Set<string>();
   private activeAssistant?: string;
   private responses = new Map<string, string>();
   constructor(turns: VoiceTurn[] = []) {
@@ -232,6 +234,14 @@ export class VoiceTranscript {
     if (!parsed.success) return { turns };
     const event = parsed.data;
     const id = event.item_id ?? event.item?.id;
+    if (event.response?.id && event.response.metadata?.voice_holding === "true")
+      this.holdingResponses.add(event.response.id);
+    if (
+      event.type !== "response.done" &&
+      event.response_id &&
+      this.holdingResponses.has(event.response_id)
+    )
+      return { turns, type: event.type };
     if (
       id &&
       event.type === "conversation.item.input_audio_transcription.failed"

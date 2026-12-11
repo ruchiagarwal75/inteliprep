@@ -249,7 +249,7 @@ it("returns a neutral result for an ungrounded anchor or provider error without 
   expect(provider).toHaveBeenCalledTimes(2);
 });
 
-it("aborts a stalled review at eight seconds and returns a neutral result with no retry", async () => {
+it("aborts a stalled review at 18 seconds and returns a neutral result with no retry", async () => {
   const id = await reviewSession();
   const started = Promise.withResolvers<void>();
   provider.mockImplementationOnce(async (_url, { signal }) => {
@@ -272,13 +272,13 @@ it("aborts a stalled review at eight seconds and returns a neutral result with n
   try {
     const result = review(id);
     await started.promise;
-    await vi.advanceTimersByTimeAsync(7999);
+    await vi.advanceTimersByTimeAsync(17999);
     expect(provider.mock.calls[0][1].signal.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     expect((await result).status).toBe(200);
     expect(await (await result).json()).toEqual({ question: null });
     expect(provider).toHaveBeenCalledOnce();
-    expect(timer).toHaveBeenCalledWith(8000);
+    expect(timer).toHaveBeenCalledWith(18000);
   } finally {
     timer.mockRestore();
     vi.useRealTimers();

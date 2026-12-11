@@ -14,9 +14,21 @@ const openingGreeting = `Welcome to your ${INTERVIEW_LEVEL_CONFIG.mid.durationMi
 const openingInstructions = `For this response only, say exactly: "${openingGreeting}" Then wait.`;
 const automaticReplyWaitMs = 1500;
 const micResumeDelayMs = 300;
+const designReplyBudgetMs = 20000;
+const holdingLineDelayMs = 4000;
+const holdingLines = [
+  "Give me a moment.",
+  "Let me think about that.",
+  "One second, looking at your design.",
+] as const;
 
 type TypedInput = { id: string; content: string };
-type ReplyRequest = { id: string; opening: boolean; typed: boolean };
+type ReplyRequest = {
+  id: string;
+  opening: boolean;
+  typed: boolean;
+  holding?: boolean;
+};
 type ReviewedAnswer = {
   id: string;
   text: string;
@@ -27,7 +39,9 @@ type ReviewedAnswer = {
 };
 type DesignReply = {
   typed?: TypedInput;
-  prepare?: (signal: AbortSignal) => Promise<string | null>;
+  start?: () => void;
+  stop?: () => void;
+  holdingReady?: boolean;
   question?: string | null;
 };
 
@@ -93,7 +107,7 @@ export class VoiceCall {
   private automaticSpeech = new Set<string>();
   private answered = new Set<string>();
   private designQueue: DesignReply[] = [];
-  private preparingReply?: AbortController;
+  private holdingResponseId?: string;
   private reviewerNoteId?: string;
   reviewingDesign = false;
   get designStageStarted() {
@@ -168,6 +182,14 @@ export class VoiceCall {
               "client_request_id" in metadata &&
               metadata.client_request_id === this.requestedReply.id
             ) {
+              if (
+                this.requestedReply.holding &&
+                response &&
+                typeof response === "object" &&
+                "id" in response &&
+                typeof response.id === "string"
+              )
+                this.holdingResponseId = response.id;
               this.requestedReply = undefined;
             }
           }
@@ -187,7 +209,8 @@ export class VoiceCall {
               "status" in response &&
               response.status === "failed"
             ) {
-              this.reviewingDesign = false;
+              if (!("id" in response) || response.id !== this.holdingResponseId)
+                this.reviewingDesign = false;
               const details =
                 "status_details" in response && response.status_details;
               reportError(
@@ -200,7 +223,11 @@ export class VoiceCall {
           }
 
           if (value.type === "output_audio_buffer.started") {
-            this.reviewingDesign = false;
+            if (
+              !this.holdingResponseId ||
+              responseId !== this.holdingResponseId
+            )
+              this.reviewingDesign = false;
             clearTimeout(this.micResumeTimer);
             this.micResumeTimer = undefined;
             this.playback = { responseId };
@@ -297,6 +324,9 @@ export class VoiceCall {
   }
   private scheduleReply() {
     clearTimeout(this.replyTimer);
+    const design = this.designQueue[0];
+    const designReady =
+      design && (design.start || !design.stop || design.holdingReady);
     if (
       !this.connected ||
       this.closed ||
@@ -305,11 +335,10 @@ export class VoiceCall {
       this.responding ||
       this.speaking ||
       this.requestedReply ||
-      this.preparingReply ||
       this.devices.channel.readyState !== "open" ||
       (this.openingRequested &&
         this.typedQueue.length === 0 &&
-        this.designQueue.length === 0 &&
+        !designReady &&
         !this.retryTypedReply)
     )
       return;
@@ -325,8 +354,17 @@ export class VoiceCall {
       !opening && !this.typedQueue.length && !this.retryTypedReply
         ? this.designQueue[0]
         : undefined;
-    if (design?.prepare) {
-      void this.prepareDesignReply(design, design.prepare);
+    if (design?.start) {
+      const start = design.start;
+      delete design.start;
+      start();
+      return;
+    }
+    if (design?.stop) {
+      if (design.holdingReady) {
+        design.holdingReady = false;
+        this.requestHoldingLine();
+      }
       return;
     }
     const request = {
@@ -359,6 +397,22 @@ export class VoiceCall {
       },
     });
   }
+  private requestHoldingLine() {
+    const id = `shardling_reply_${++this.requestNumber}`;
+    const line = holdingLines[Math.floor(Math.random() * holdingLines.length)];
+    this.requestedReply = { id, opening: false, typed: false, holding: true };
+    this.send({
+      type: "response.create",
+      event_id: id,
+      response: {
+        conversation: "none",
+        input: [],
+        output_modalities: ["audio"],
+        metadata: { client_request_id: id, voice_holding: "true" },
+        instructions: `Say exactly "${line}" and stop.`,
+      },
+    });
+  }
   private sendTyped({ id, content }: TypedInput) {
     this.send({
       type: "conversation.item.create",
@@ -386,43 +440,55 @@ export class VoiceCall {
     )
       return;
     this.answered.add(answer.id);
-    this.designQueue.push({
+    const reply: DesignReply = {
       typed: answer.typed ? { id: answer.id, content: answer.text } : undefined,
-      prepare: async (signal) => {
+    };
+    const controller = new AbortController();
+    let holdingTimer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (question: string | null) => {
+      if (!reply.stop) return;
+      clearTimeout(budgetTimer);
+      clearTimeout(holdingTimer);
+      delete reply.start;
+      delete reply.stop;
+      reply.holdingReady = false;
+      reply.question = question;
+      this.scheduleReply();
+    };
+    reply.stop = () => {
+      controller.abort();
+      finish(null);
+    };
+    const budgetTimer = setTimeout(reply.stop, designReplyBudgetMs);
+    reply.start = () => {
+      void (async () => {
         const saved = await answer.saved;
         if (
           !saved ||
           !answer.turnId ||
           !shouldReviewAnswer(answer.text) ||
-          signal.aborted
+          controller.signal.aborted
         )
           return null;
         this.reviewingDesign = true;
+        holdingTimer = setTimeout(() => {
+          reply.holdingReady = true;
+          this.scheduleReply();
+        }, holdingLineDelayMs);
         const response = await this.post(
           "review",
           { turnId: answer.turnId, boardSummary: answer.boardSummary() },
-          signal,
+          controller.signal,
         );
         return voiceReviewResult.parse(await response.json()).question;
-      },
-    });
+      })().then(finish, () => finish(null));
+    };
+    this.designQueue.push(reply);
     this.scheduleReply();
   }
-  private async prepareDesignReply(
-    reply: DesignReply,
-    prepare: NonNullable<DesignReply["prepare"]>,
-  ) {
-    const controller = new AbortController();
-    this.preparingReply = controller;
-    delete reply.prepare;
-    try {
-      reply.question = await prepare(controller.signal);
-    } catch {
-      reply.question = null;
-    } finally {
-      this.preparingReply = undefined;
-      this.scheduleReply();
-    }
+  private stopDesignReviews() {
+    for (const reply of this.designQueue.splice(0)) reply.stop?.();
+    this.reviewingDesign = false;
   }
   private resumeAudio() {
     if (this.closed || this.finishing) return;
@@ -472,7 +538,6 @@ export class VoiceCall {
       this.devices.channel.send(JSON.stringify(value));
   }
   async post(action: string, body: unknown, signal?: AbortSignal) {
-    const timeout = AbortSignal.timeout(action === "end" ? 15000 : 10000);
     const response = await this.request(
       `/api/voice/session/${this.mockId}/${action}`,
       {
@@ -480,7 +545,7 @@ export class VoiceCall {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
         keepalive: action === "end",
-        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        signal: signal ?? AbortSignal.timeout(action === "end" ? 15000 : 10000),
       },
     );
     if (!response.ok)
@@ -504,8 +569,7 @@ export class VoiceCall {
     this.finishing = true;
     clearTimeout(this.replyTimer);
     clearTimeout(this.diagramTimer);
-    this.preparingReply?.abort();
-    this.reviewingDesign = false;
+    this.stopDesignReviews();
     this.mute(true);
     this.devices.speaker.pause();
     this.disableAutomaticReplies();
@@ -600,8 +664,7 @@ export class VoiceCall {
     clearTimeout(this.replyTimer);
     clearTimeout(this.micResumeTimer);
     clearTimeout(this.diagramTimer);
-    this.preparingReply?.abort();
-    this.reviewingDesign = false;
+    this.stopDesignReviews();
     this.micResumeTimer = undefined;
     this.playback = undefined;
     this.devices.close();
