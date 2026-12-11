@@ -184,9 +184,13 @@ async function fakeDevices(
     { blocked, iceFails },
   );
 }
-async function mockCall(page: import("@playwright/test").Page) {
+async function mockCall(
+  page: import("@playwright/test").Page,
+  advanceToDesign = false,
+) {
   let id = "",
-    startedAt = "";
+    startedAt = "",
+    phaseIndex = 0;
   const turns: Record<string, unknown>[] = [];
   await page.route("**/api/voice/session", async (route) => {
     const body = route.request().postDataJSON();
@@ -209,17 +213,20 @@ async function mockCall(page: import("@playwright/test").Page) {
   await page.route("**/api/voice/session/*/*", async (route) => {
     const action = new URL(route.request().url()).pathname.split("/").at(-1),
       body = route.request().postDataJSON();
+    if (action === "turns") {
+      turns.push(body);
+      if (advanceToDesign && body.role === "user") phaseIndex = 1;
+    }
     const state = {
       mockId: id,
       state: "active",
       startedAt,
       serverTime: new Date().toISOString(),
       deadlineAt: new Date(Date.parse(startedAt) + 1800000).toISOString(),
-      phaseIndex: 0,
+      phaseIndex,
       voiceSeconds: 1,
       refundStatus: "none",
     };
-    if (action === "turns") turns.push(body);
     if (action === "grade") {
       await route.fulfill({
         json: {
@@ -270,6 +277,73 @@ async function mockCall(page: import("@playwright/test").Page) {
   });
   return turns;
 }
+test("reviews a saved typed answer after Clarify and shows activity until playback", async ({
+  page,
+  context,
+}) => {
+  await signIn(context, "voiceQa");
+  await fakeDevices(page);
+  const turns = await mockCall(page, true);
+  const reviewReady = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const question = "How does your Retriever handle an access change?";
+  await page.route("**/api/voice/session/*/review", async (route) => {
+    const { turnId, boardSummary } = route.request().postDataJSON();
+    expect(turns.some((turn) => turn.itemId === turnId && turn.typed)).toBe(
+      true,
+    );
+    expect(boardSummary).toBe("");
+    reviewReady.resolve();
+    await release.promise;
+    await route.fulfill({ json: { question } });
+  });
+  await page.goto("/interview/voice");
+  await page
+    .getByRole("button", { name: "Check microphone and connection" })
+    .click();
+  await page.getByRole("button", { name: "Play test sound" }).click();
+  await page
+    .getByRole("button", {
+      name: "Start voice interview (1 credit)",
+      exact: true,
+    })
+    .click();
+  await expect(
+    page.getByText("Where would you like to start?", { exact: true }),
+  ).toBeVisible();
+
+  const typeAnswer = async (answer: string) => {
+    await page.getByLabel("Type an answer").fill(answer);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+  };
+  await typeAnswer("What kind of users should I design the system for?");
+  await expect(
+    page.getByText("Draw and explain", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("How would you test permission changes?", { exact: true }),
+  ).toBeVisible();
+  await typeAnswer(
+    "My Retriever filters our user documents before sending the results to the model.",
+  );
+  const status = page.getByText("Reviewing your design...", { exact: true });
+  try {
+    await reviewReady.promise;
+    await expect(status).toBeVisible();
+  } finally {
+    release.resolve();
+  }
+  await expect(status).toBeHidden();
+  expect(
+    await page.evaluate(
+      () =>
+        window.voiceTest.commands.filter(
+          (command) => command.type === "response.create",
+        ).length,
+    ),
+  ).toBe(3);
+});
+
 test("voice entry and session reload allow the microphone in a fresh document", async ({
   page,
   context,

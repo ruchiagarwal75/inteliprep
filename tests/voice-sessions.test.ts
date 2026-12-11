@@ -15,11 +15,13 @@ import {
 } from "./fixtures/play-postgres";
 import { POST as start } from "@/app/api/voice/session/route";
 import { POST as event } from "@/app/api/voice/session/[id]/[action]/route";
+import { POST as designReview } from "@/app/api/voice/session/[id]/review/route";
 import { GET as cron } from "@/app/api/cron/voice-sessions/route";
 import { requireCandidateIdentity } from "@/lib/candidate-auth";
 import { CandidateAuthError } from "@/lib/supabase-config";
 import { withPlayer } from "@/lib/play/database";
 import { voiceBalance, adminVoiceCredits } from "@/lib/voice/credits";
+import { REQUEST_LIMITS } from "@/lib/request-limits";
 import {
   voiceMessages,
   voiceTurns,
@@ -62,6 +64,63 @@ const begin = (id = crypto.randomUUID(), extra = {}) =>
   );
 const send = (id: string, action: string, body: unknown = {}) =>
   event(request(`/api/voice/session/${id}/${action}`, body));
+const candidateAnswer =
+  "The Retriever filters results by access before sending them to the assistant.";
+const reviewBoard = 'Component: "Retriever"';
+const reviewQuestion =
+  "How does the Retriever react when the filter is unavailable?";
+const review = (id: string, extra = {}) =>
+  designReview(
+    request(`/api/voice/session/${id}/review`, {
+      turnId: "candidate",
+      boardSummary: reviewBoard,
+      ...extra,
+    }),
+  );
+async function reviewSession(phase = 1, count = 0) {
+  await grant();
+  const id = crypto.randomUUID();
+  expect((await begin(id)).status).toBe(200);
+  expect((await send(id, "connected")).status).toBe(200);
+  await db.operator`update interview_admin.voice_sessions set phase_index=${phase}, review_count=${count} where mock_id=${id}`;
+  expect(
+    (
+      await send(id, "turns", {
+        itemId: "candidate",
+        position: 0,
+        role: "user",
+        content: candidateAnswer,
+        typed: true,
+      })
+    ).status,
+  ).toBe(200);
+  provider.mockClear();
+  return id;
+}
+function reviewOutput(anchor = "Retriever", question = reviewQuestion) {
+  return Response.json({
+    id: "resp_review",
+    object: "response",
+    status: "completed",
+    model: "gpt-6.2-sol",
+    output: [
+      {
+        id: "msg_review",
+        type: "message",
+        role: "assistant",
+        status: "completed",
+        content: [
+          {
+            type: "output_text",
+            text: JSON.stringify({ anchor, question }),
+            annotations: [],
+          },
+        ],
+      },
+    ],
+    usage: { input_tokens: 45, output_tokens: 18 },
+  });
+}
 const cleanup = () =>
   cron(
     new Request("http://localhost/api/cron/voice-sessions", {
@@ -98,6 +157,134 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 afterAll(async () => db?.close());
+it("reviews the saved design with one bounded text-only Responses request", async () => {
+  const id = await reviewSession();
+  provider.mockResolvedValueOnce(reviewOutput());
+  const result = await review(id);
+  expect(result.status).toBe(200);
+  expect(await result.json()).toEqual({ question: reviewQuestion });
+  expect(provider).toHaveBeenCalledOnce();
+  const [url, init] = provider.mock.calls[0];
+  expect(String(url)).toBe("https://api.openai.com/v1/responses");
+  const modelRequest = JSON.parse(String(init.body));
+  expect(modelRequest).toMatchObject({
+    model: "gpt-6.2-sol",
+    store: false,
+    reasoning: { effort: "low" },
+  });
+  const input = JSON.parse(modelRequest.input);
+  expect(input).toMatchObject({
+    stage: "Draw and explain",
+    transcript: [{ role: "user", content: candidateAnswer }],
+    candidate_answer: candidateAnswer,
+    candidate_diagram: reviewBoard,
+    private_rubric: expect.arrayContaining([
+      expect.objectContaining({ area: "Ingestion and retrieval" }),
+    ]),
+  });
+  expect(modelRequest.input).not.toMatch(
+    /reference_design|expectedDesign|data:image|image_url/u,
+  );
+});
+
+it("reviews only owned post-Clarify calls before their deadlines and requires a saved answer", async () => {
+  const id = await reviewSession(0);
+  expect((await review(id)).status).toBe(409);
+  await db.operator`update interview_admin.voice_sessions set phase_index=1 where mock_id=${id}`;
+  vi.stubEnv("VOICE_MOCK_ENABLED", "false");
+  expect((await review(id)).status).toBe(404);
+  vi.stubEnv("VOICE_MOCK_ENABLED", "true");
+  vi.mocked(requireCandidateIdentity).mockRejectedValueOnce(
+    new CandidateAuthError(),
+  );
+  expect((await review(id)).status).toBe(401);
+  vi.mocked(requireCandidateIdentity).mockResolvedValueOnce(other);
+  expect((await review(id)).status).toBe(404);
+  expect((await review(id, { turnId: "unsaved" })).status).toBe(409);
+  expect(
+    (await review(id, { diagramImage: "data:image/png;base64,disallowed" }))
+      .status,
+  ).toBe(400);
+  await db.operator`update interview_admin.voice_sessions set setup_at=now()-interval '31 minutes' where mock_id=${id}`;
+  expect((await review(id)).status).toBe(409);
+  expect(provider).not.toHaveBeenCalled();
+});
+
+it("uses the atomic review cap even when two requests claim the last attempt", async () => {
+  const id = await reviewSession(1, 59);
+  provider.mockResolvedValueOnce(reviewOutput());
+  const results = await Promise.all([review(id), review(id)]);
+  expect(results.map(({ status }) => status).sort()).toEqual([200, 429]);
+  expect(provider).toHaveBeenCalledOnce();
+  const [row] =
+    await db.operator`select review_count from interview_admin.voice_sessions where mock_id=${id}`;
+  expect(row.review_count).toBe(60);
+});
+
+it("rate limits review attempts independently of transcript uploads", async () => {
+  const id = await reviewSession(0);
+  const results = await Promise.all(
+    Array.from({ length: REQUEST_LIMITS.voiceReview[0] + 1 }, () => review(id)),
+  );
+  expect(results.filter(({ status }) => status === 429)).toHaveLength(1);
+  expect(
+    results.find(({ status }) => status === 429)?.headers.get("Retry-After"),
+  ).toBeTruthy();
+  expect(provider).not.toHaveBeenCalled();
+});
+
+it("returns a neutral result for an ungrounded anchor or provider error without retrying", async () => {
+  const id = await reviewSession();
+  provider.mockResolvedValueOnce(
+    reviewOutput("Kafka", "How would Kafka behave under load?"),
+  );
+  provider.mockResolvedValueOnce(
+    Response.json({ error: { code: "unavailable" } }, { status: 503 }),
+  );
+  for (let i = 0; i < 2; i++) {
+    const response = await review(id);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ question: null });
+  }
+  expect(provider).toHaveBeenCalledTimes(2);
+});
+
+it("aborts a stalled review at eight seconds and returns a neutral result with no retry", async () => {
+  const id = await reviewSession();
+  const started = Promise.withResolvers<void>();
+  provider.mockImplementationOnce(async (_url, { signal }) => {
+    const pending = Promise.withResolvers<Response>();
+    signal.addEventListener("abort", () => pending.reject(signal.reason), {
+      once: true,
+    });
+    started.resolve();
+    return pending.promise;
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const timer = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const controller = new AbortController();
+    setTimeout(
+      () => controller.abort(new DOMException("Timed out", "TimeoutError")),
+      ms,
+    );
+    return controller.signal;
+  });
+  try {
+    const result = review(id);
+    await started.promise;
+    await vi.advanceTimersByTimeAsync(7999);
+    expect(provider.mock.calls[0][1].signal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await result).status).toBe(200);
+    expect(await (await result).json()).toEqual({ question: null });
+    expect(provider).toHaveBeenCalledOnce();
+    expect(timer).toHaveBeenCalledWith(8000);
+  } finally {
+    timer.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
 it("rejects flag off, missing auth and missing configuration before OpenAI", async () => {
   vi.stubEnv("VOICE_MOCK_ENABLED", "false");
   expect((await begin()).status).toBe(404);

@@ -96,18 +96,26 @@ describe("POST /api/chat", () => {
     await expect(response.text()).resolves.toBe("Hi there");
   });
 
-  it("forwards validated messages and extracted diagram context to the model", async () => {
-    await post({ messages, scene: basicScene });
+  it.each(["false", "true"])(
+    "forwards the same text diagram context when the voice flag is %s",
+    async (flag) => {
+      vi.stubEnv("VOICE_MOCK_ENABLED", flag);
+      const response = await post({ messages, scene: basicScene });
+      expect(response.headers.get("Content-Type")).toBe(
+        "text/plain; charset=utf-8",
+      );
+      await expect(response.text()).resolves.toBe("Hi there");
 
-    expect(mocks.streamInterviewerReply).toHaveBeenCalledWith(
-      [{ role: "user", content: "Hello" }],
-      expect.stringContaining('"Client" ["client"] -> "API" ["api"]'),
-      expect.stringContaining("Initial diagram"),
-      expect.any(AbortSignal),
-      undefined,
-      expectedInterview,
-    );
-  });
+      expect(mocks.streamInterviewerReply).toHaveBeenCalledWith(
+        [{ role: "user", content: "Hello" }],
+        expect.stringContaining('"Client" ["client"] -> "API" ["api"]'),
+        expect.stringContaining("Initial diagram"),
+        expect.any(AbortSignal),
+        undefined,
+        expectedInterview,
+      );
+    },
+  );
 
   it("supplies current empty and missing canvas context rather than an older diagram", async () => {
     await post({ messages, scene: { elements: [] } });

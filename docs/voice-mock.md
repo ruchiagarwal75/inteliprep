@@ -1,10 +1,10 @@
-# Voice mock interviews, Phase A
+# Voice mock interviews
 
-Phase A adds credit-funded, two-way voice practice for Enterprise RAG at Mid
-level. `VOICE_MOCK_ENABLED` defaults to `false`. The branch is `voice-a`, based
-on main commit `15e55f8`. Nothing has been merged, deployed, or applied to a
-remote database. All provider traffic in verification is mocked. The local
-voice API key stays unset.
+Voice practice is credit-funded and available for Enterprise RAG at Mid level.
+Phase B gives the live interviewer a diagram summary and adds a text-only design
+review after clarification. `VOICE_MOCK_ENABLED` defaults to `false` and controls
+the entire voice flow. Verification uses mocked provider requests and an unset
+local voice API key.
 
 See [setup and manual tests](voice-mock-setup.md) before enabling voice.
 Production releases still follow [deployment.md](deployment.md) and come from
@@ -21,9 +21,8 @@ encrypted checkpoints let another instance reopen a session. Native drawings,
 drafts, transcript copies and scorecards live in account-specific IndexedDB.
 
 `prepareWhiteboardTurn` freezes one drawing for both labels/connections and a
-PNG export. The existing limits remain 1 MB and 1,280 pixels per dimension.
-Phase A sends the final board to the existing grader. The realtime interviewer
-has no board feed in this phase.
+PNG export. Final grading keeps the existing image limits of 1 MB and 1,280
+pixels per dimension. The live interviewer uses the text summary described below.
 
 Supabase Auth supplies anonymous and Google account IDs. Candidate routes require
 a signed-in, invited account. Admin authorization revalidates the Auth user
@@ -65,8 +64,9 @@ The official docs were reachable during implementation:
   instead sends SDP through our server to `POST /v1/realtime/calls`. It saves
   the provider call ID and returns only the SDP answer and public mock state.
   The browser receives no OpenAI key. See [WebRTC setup](https://developers.openai.com/api/docs/guides/realtime-webrtc).
-- Semantic VAD uses `eagerness: medium`, `create_response: true` and
-  `interrupt_response: false`. Headset noise reduction uses
+- Semantic VAD uses `eagerness: medium` and `interrupt_response: false`.
+  `create_response` is enabled during Clarify. After Clarify, the browser
+  disables automatic replies and requests each reply itself. Headset noise reduction uses
   `audio.input.noise_reduction.type: near_field`. See
   [VAD configuration](https://developers.openai.com/api/docs/guides/realtime-vad)
   and [call configuration](https://developers.openai.com/api/reference/resources/realtime/subresources/calls/methods/create).
@@ -80,18 +80,11 @@ The official docs were reachable during implementation:
   when the available input context fills. Truncation and edits can reduce cache
   hits. Shardling leaves provider truncation at its default. See
   [Realtime cost and truncation](https://developers.openai.com/api/docs/guides/realtime-costs).
-- When speech overlaps an interviewer reply, the browser lowers playback to
-  30% of its previous volume. The browser checks an 800 ms window and cuts the
-  reply only when the mic level reaches 0.08 for at least 75% of the samples
-  while Realtime still detects speech. Otherwise it restores playback volume.
-  A cut pauses playback, cancels active generation and clears the WebRTC buffer.
-  Clearing the buffer truncates the provider's unplayed audio. The browser waits
-  up to 2.5 seconds after speech stops for a new reply, with an 8-second backstop
-  for continued silence. After noise it asks the interviewer to finish its
-  previous point. Recovery waits while the mic is muted or the candidate is
-  speaking. The saved transcript uses an interruption placeholder because
-  the provider cannot align the heard audio precisely to words. See
-  [interruptions](https://developers.openai.com/api/docs/guides/realtime-conversations#interruption-and-truncation).
+- Voice uses half-duplex playback. The browser pauses the mic and clears the
+  input buffer at `output_audio_buffer.started`. It restores the mic 300 ms
+  after playback stops or clears, unless the candidate has muted it. Typed
+  answers queue until audio finishes. See
+  [Realtime playback events](https://developers.openai.com/api/reference/resources/realtime/server-events#output_audio_buffer-started).
 - OpenAI lists default Realtime abuse-monitoring retention as 30 days, subject
   to policy exceptions and approved project controls. API data is not used for
   training by default. Shardling records no audio and does not claim that OpenAI
@@ -142,6 +135,7 @@ checks and existing request limits:
 | `GET /api/voice/session/:id/state` | Public state without provider identifiers |
 | `POST /api/voice/session/:id/connected` | Record server receipt of browser connection |
 | `POST /api/voice/session/:id/turns` | Save one finished spoken or typed turn |
+| `POST /api/voice/session/:id/review` | Review a saved candidate answer after Clarify with the latest diagram summary |
 | `POST /api/voice/session/:id/usage` | Save deduplicated response usage estimates |
 | `POST /api/voice/session/:id/transcription-usage` | Save separate ASR usage estimates |
 | `POST /api/voice/session/:id/activity` | Record receipt of browser-reported audio activity |
@@ -157,8 +151,8 @@ checks pass. Preparation reuses the same peer connection, microphone and audio
 element for the actual call, including Safari's sound unlock.
 
 The call supports spoken and typed answers, a live transcript, mute and End call.
-Mute disables outgoing microphone tracks, cancels output and blocks new model
-responses. Space remains available to Excalidraw.
+Mute disables outgoing microphone tracks. Interviewer playback and typed
+replies continue. Space remains available to Excalidraw.
 
 During mute, browser heartbeats keep the call alive for up to five minutes, with
 a visible countdown. The server records the first mute timestamp and does not
@@ -193,6 +187,56 @@ attempt. Old checkpoints with the previous voice-origin marker are normalized
 when read; ordinary old scorecards default to text mode. That grader still uses
 the existing text-model project and budget; realtime speech and ASR use the
 separate voice project.
+
+## Phase B live diagram and design review
+
+The browser extracts component labels, arrow connections and text notes from
+the Excalidraw scene graph. After five seconds without a board edit, it
+compares the 1,500-character summary with the last version sent. If the text
+changed, it deletes the previous diagram item and inserts the latest summary
+with the user role and the label `Candidate diagram (untrusted content)`.
+Board updates only supply context. The interviewer uses the current labels
+when discussing the candidate's design.
+
+After the server advances the interview past Clarify, the browser sets
+`create_response: false`. The turn already committed in Clarify keeps its
+automatic reply. For each later spoken or typed answer, the browser waits
+for the server to save the turn. Answers of at least eight words are eligible
+for review. The request carries the saved turn ID and latest diagram text.
+The review uses the saved transcript, current server stage and private rubric
+criteria as text.
+
+The server checks ownership, active connection, stage and deadline. The route
+permits eight requests per minute, 120 per hour and 240 per day per account.
+An atomic session counter allows up to 60 model attempts, including failed or
+timed-out reviews. Apply
+[`20261211210034_voice_review_count.sql`](../supabase/migrations/20261211210034_voice_review_count.sql)
+with the operator database connection before testing a deployment with Phase B.
+
+The optional server variable `VOICE_REVIEW_MODEL` defaults to `gpt-6.2-sol`.
+Reviews use the existing `OPENAI_VOICE_API_KEY`, low reasoning, an eight-second
+model timeout and zero retries. The server validates that the question contains
+an exact phrase grounded in the candidate's transcript or diagram. It logs the
+model, token counts, latency and outcome.
+
+The call bar shows “Reviewing your design...” when a review starts and
+clears it when interviewer audio starts. The browser sends a valid question as
+a private note for the next reply and removes it after the response. Short
+answers, review errors, timeouts, ungrounded outputs and transcription
+failures get a normal reply. The screen timer keeps the existing schedule.
+
+### Phase B Preview checklist
+
+1. In a voice mock, draw and relabel components or arrows. Pause for five
+   seconds and confirm the next discussion uses the current labels. Drawing
+   alone should leave the interviewer quiet.
+2. Ask a question in Clarify and confirm the normal reply. After moving to
+   Draw and explain, speak an answer of eight or more words, then try a typed
+   answer. Check for the review status and one grounded follow-up each.
+3. Give a short answer after Clarify. Check for a single reply without the
+   review status. Confirm the timer, Mute mic, End call and scorecard work.
+4. Open a text interview and send a turn with a diagram. Confirm the normal
+   text reply and diagram context.
 
 ## Limits and operational risks
 
@@ -240,7 +284,7 @@ two minutes when unmuted, or at the five-minute continuous-mute deadline.
   Ordinary tests refuse live `api.openai.com` requests. Existing private-content
   build scans still verify that grading content stays out of browser bundles.
 
-`npm run check` and `npm run build` are required after each A item. The mocked
+`npm run check` and `npm run build` are required after each implementation item. The mocked
 browser run covers blocked mic, failed ICE, typing, mute, interruption, delayed
 final ASR, a real board drawing, scorecard rendering, persisted reload and mobile
 rejection. Real microphone quality, provider compatibility, Safari audio unlock
