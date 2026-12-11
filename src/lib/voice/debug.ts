@@ -3,46 +3,48 @@ function field(value: unknown, key: string): unknown {
     return Reflect.get(value, key);
 }
 
+function logLine(type: string, details: string) {
+  const now = new Date();
+  const time = `${now.toTimeString().slice(0, 8)}.${String(now.getMilliseconds()).padStart(3, "0")}`;
+  console.log(`[voice-debug] ${time} ${type}${details}`);
+}
+
+function textField(key: string, value: unknown) {
+  return typeof value === "string" && /^[\w.-]+$/u.test(value)
+    ? ` ${key}=${value}`
+    : "";
+}
+
 export function logVoiceDebug(event: unknown, interviewerPlaying: boolean) {
   const type = field(event, "type");
   switch (type) {
     case "session.created":
     case "session.updated": {
       const audio = field(field(event, "session"), "audio");
-      console.log(`[voice-debug] ${type}`, {
-        turn_detection: field(field(audio, "input"), "turn_detection"),
-      });
+      const turnDetection = field(field(audio, "input"), "turn_detection");
+      logLine(type, ` turn_detection=${JSON.stringify(turnDetection)}`);
       break;
     }
     case "input_audio_buffer.speech_started":
     case "input_audio_buffer.speech_stopped":
-      console.log(`[voice-debug] ${type}`, {
-        timestamp: new Date().toISOString(),
-        interviewerPlaying,
-      });
+      logLine(type, ` interviewerPlaying=${interviewerPlaying}`);
       break;
+    case "response.created":
+      logLine(
+        type,
+        textField("response_id", field(field(event, "response"), "id")),
+      );
+      break;
+    case "output_audio_buffer.started":
     case "output_audio_buffer.cleared":
-    case "output_audio_buffer.stopped": {
-      const responseId = field(event, "response_id");
-      console.log(`[voice-debug] ${type}`, {
-        response_id: typeof responseId === "string" ? responseId : undefined,
-      });
+    case "output_audio_buffer.stopped":
+      logLine(type, textField("response_id", field(event, "response_id")));
       break;
-    }
     case "response.done": {
       const response = field(event, "response");
       const status = field(response, "status");
-      const details = field(response, "status_details");
-      const reason = field(details, "reason");
-      console.log("[voice-debug] response.done", {
-        status: typeof status === "string" ? status : undefined,
-        status_details:
-          typeof reason === "string"
-            ? { reason }
-            : details === null
-              ? null
-              : undefined,
-      });
+      const reason = field(field(response, "status_details"), "reason");
+      logLine(type, textField("status", status) + textField("reason", reason));
       break;
     }
   }

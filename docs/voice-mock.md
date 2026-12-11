@@ -65,7 +65,7 @@ The official docs were reachable during implementation:
   instead sends SDP through our server to `POST /v1/realtime/calls`. It saves
   the provider call ID and returns only the SDP answer and public mock state.
   The browser receives no OpenAI key. See [WebRTC setup](https://developers.openai.com/api/docs/guides/realtime-webrtc).
-- Semantic VAD uses `eagerness: low`, `create_response: true` and
+- Semantic VAD uses `eagerness: medium`, `create_response: true` and
   `interrupt_response: false`. Headset noise reduction uses
   `audio.input.noise_reduction.type: near_field`. See
   [VAD configuration](https://developers.openai.com/api/docs/guides/realtime-vad)

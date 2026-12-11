@@ -35,8 +35,7 @@ export function voiceSessionConfiguration() {
     type: "realtime",
     model,
     output_modalities: ["audio"],
-    // Realtime assistant audio uses about 20 tokens per second.
-    max_output_tokens: 400,
+    max_output_tokens: 1000,
     tracing: null,
     tools: [],
     instructions: voiceInstructions(),
@@ -51,7 +50,7 @@ export function voiceSessionConfiguration() {
         },
         turn_detection: {
           type: "semantic_vad",
-          eagerness: "low",
+          eagerness: "medium",
           create_response: true,
           interrupt_response: false,
         },

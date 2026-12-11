@@ -105,6 +105,7 @@ export class VoiceCall {
               : undefined;
           if (value.type === "response.created") {
             this.responding = true;
+            this.automaticReplyAt = 0;
             const response = "response" in value && value.response;
             const metadata =
               response && typeof response === "object" && "metadata" in response
@@ -118,8 +119,6 @@ export class VoiceCall {
               metadata.client_request_id === this.requestedReply.id
             ) {
               this.requestedReply = undefined;
-            } else {
-              this.automaticReplyAt = 0;
             }
           }
           if (value.type === "response.done") {
@@ -175,8 +174,9 @@ export class VoiceCall {
             if (value.type === "input_audio_buffer.speech_stopped")
               this.candidateSpeaking = false;
             if (
-              value.type === "input_audio_buffer.speech_stopped" ||
-              value.type === "input_audio_buffer.committed"
+              !this.responding &&
+              (value.type === "input_audio_buffer.speech_stopped" ||
+                value.type === "input_audio_buffer.committed")
             )
               this.automaticReplyAt = Date.now() + automaticReplyWaitMs;
           }
@@ -231,7 +231,8 @@ export class VoiceCall {
     // conversation. Ask for their reply after that audio plays.
     if (request.opening) this.openingRequested = false;
     this.retryTypedReply ||= request.typed;
-    this.automaticReplyAt = Date.now() + automaticReplyWaitMs;
+    if (!this.responding && !this.speaking)
+      this.automaticReplyAt = Date.now() + automaticReplyWaitMs;
   }
   private scheduleReply() {
     clearTimeout(this.replyTimer);
@@ -375,7 +376,7 @@ export class VoiceCall {
           input: {
             turn_detection: {
               type: "semantic_vad",
-              eagerness: "low",
+              eagerness: "medium",
               create_response: false,
               interrupt_response: false,
             },

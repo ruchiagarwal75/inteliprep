@@ -133,12 +133,13 @@ it("sets all configuration on the server and never returns a provider key or cal
   expect(config).toMatchObject({
     model: "gpt-realtime-2.1",
     output_modalities: ["audio"],
+    max_output_tokens: 1000,
     audio: {
       input: {
         noise_reduction: { type: "near_field" },
         turn_detection: {
           type: "semantic_vad",
-          eagerness: "low",
+          eagerness: "medium",
           create_response: true,
           interrupt_response: false,
         },

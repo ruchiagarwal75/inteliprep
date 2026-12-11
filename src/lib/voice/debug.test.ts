@@ -8,9 +8,11 @@ afterEach(() => {
 
 it("logs OpenAI turn detection without other session fields", () => {
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-10T21:39:25.500"));
   const turnDetection = {
     type: "semantic_vad",
-    eagerness: "low",
+    eagerness: "medium",
     create_response: true,
     interrupt_response: false,
   };
@@ -33,22 +35,34 @@ it("logs OpenAI turn detection without other session fields", () => {
     false,
   );
   expect(log.mock.calls).toEqual([
-    ["[voice-debug] session.created", { turn_detection: turnDetection }],
-    ["[voice-debug] session.updated", { turn_detection: null }],
+    [
+      `[voice-debug] 21:39:25.500 session.created turn_detection=${JSON.stringify(turnDetection)}`,
+    ],
+    ["[voice-debug] 21:39:25.500 session.updated turn_detection=null"],
   ]);
 });
 
 it("logs turn timing, buffer IDs and the response reason without transcripts or error content", () => {
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   vi.useFakeTimers();
-  vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
+  vi.setSystemTime(new Date("2026-12-10T21:39:26.561"));
   logVoiceDebug({ type: "input_audio_buffer.speech_started" }, true);
-  vi.advanceTimersByTime(300);
+  vi.advanceTimersByTime(100);
   logVoiceDebug({ type: "input_audio_buffer.speech_stopped" }, false);
+  vi.advanceTimersByTime(100);
+  logVoiceDebug(
+    { type: "response.created", response: { id: "resp_1" } },
+    false,
+  );
+  logVoiceDebug(
+    { type: "output_audio_buffer.started", response_id: "resp_1" },
+    false,
+  );
   logVoiceDebug(
     { type: "output_audio_buffer.cleared", response_id: "resp_1" },
     true,
   );
+  vi.advanceTimersByTime(100);
   logVoiceDebug(
     { type: "output_audio_buffer.stopped", response_id: "resp_2" },
     true,
@@ -57,9 +71,9 @@ it("logs turn timing, buffer IDs and the response reason without transcripts or 
     {
       type: "response.done",
       response: {
-        status: "cancelled",
+        status: "incomplete",
         status_details: {
-          reason: "turn_detected",
+          reason: "max_output_tokens",
           error: { message: "Private details" },
         },
         output: [{ transcript: "Private transcript" }],
@@ -76,18 +90,23 @@ it("logs turn timing, buffer IDs and the response reason without transcripts or 
   );
   expect(log.mock.calls).toEqual([
     [
-      "[voice-debug] input_audio_buffer.speech_started",
-      { timestamp: "2026-12-10T12:00:00.000Z", interviewerPlaying: true },
+      "[voice-debug] 21:39:26.561 input_audio_buffer.speech_started interviewerPlaying=true",
     ],
     [
-      "[voice-debug] input_audio_buffer.speech_stopped",
-      { timestamp: "2026-12-10T12:00:00.300Z", interviewerPlaying: false },
+      "[voice-debug] 21:39:26.661 input_audio_buffer.speech_stopped interviewerPlaying=false",
     ],
-    ["[voice-debug] output_audio_buffer.cleared", { response_id: "resp_1" }],
-    ["[voice-debug] output_audio_buffer.stopped", { response_id: "resp_2" }],
+    ["[voice-debug] 21:39:26.761 response.created response_id=resp_1"],
     [
-      "[voice-debug] response.done",
-      { status: "cancelled", status_details: { reason: "turn_detected" } },
+      "[voice-debug] 21:39:26.761 output_audio_buffer.started response_id=resp_1",
+    ],
+    [
+      "[voice-debug] 21:39:26.761 output_audio_buffer.cleared response_id=resp_1",
+    ],
+    [
+      "[voice-debug] 21:39:26.861 output_audio_buffer.stopped response_id=resp_2",
+    ],
+    [
+      "[voice-debug] 21:39:26.861 response.done status=incomplete reason=max_output_tokens",
     ],
   ]);
 });

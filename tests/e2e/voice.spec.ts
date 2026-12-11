@@ -511,7 +511,6 @@ test("mocked call supports typing, mute, turn-taking, board saving and the exist
   expect(opening).toMatch(
     /Welcome.*30 minute system design interview.*internal documents.*cites sources.*access permissions.*Think aloud.*whiteboard.*Where would you like to start\?/u,
   );
-  // At 150 words/minute, the script leaves room in the 400-token budget.
   expect(opening?.split(/\s+/u).length).toBeLessThanOrEqual(40);
   expect(responseCreates).toHaveLength(2);
   expect(responseCreates[1]?.response).not.toHaveProperty("instructions");
@@ -559,6 +558,24 @@ test("mocked call supports typing, mute, turn-taking, board saving and the exist
   await expect(
     page.getByRole("heading", { name: "Too short to score" }),
   ).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      window.voiceTest.commands.find(({ type }) => type === "session.update"),
+    ),
+  ).toMatchObject({
+    session: {
+      audio: {
+        input: {
+          turn_detection: {
+            type: "semantic_vad",
+            eagerness: "medium",
+            create_response: false,
+            interrupt_response: false,
+          },
+        },
+      },
+    },
+  });
   await expect(page.getByText(/at least 15 minutes/)).toBeVisible();
   await expect(
     page.getByText("Voice interview", { exact: true }),
@@ -681,7 +698,7 @@ test("half-duplex pauses the mic through playback and the 300 ms tail", async ({
   await page.clock.runFor(300);
   expect(await micEnabled()).toBe(false);
 });
-test("typed answers during speech get a reply when the provider does not start one", async ({
+test("typed answers wait for the provider and skip the fallback delay once it replies", async ({
   page,
   context,
 }) => {
@@ -742,6 +759,33 @@ test("typed answers during speech get a reply when the provider does not start o
   ).toBeVisible();
   expect(await typedItems()).toBe(1);
   expect(await responseRequests()).toBe(2);
+
+  await page.clock.runFor(350);
+  await page.evaluate(() =>
+    window.voiceTest.emit({ type: "input_audio_buffer.speech_started" }),
+  );
+  await page.getByLabel("Type an answer").fill("I would test revoked access.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByLabel("Type an answer")).toHaveValue("");
+  const now = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(new Date(now + 1000));
+  await page.evaluate(() => {
+    const { emit } = window.voiceTest;
+    emit({ type: "input_audio_buffer.speech_stopped" });
+    emit({ type: "response.created", response: { id: "automatic-reply" } });
+    emit({ type: "input_audio_buffer.committed" });
+  });
+  await page.clock.runFor(50);
+  expect(await responseRequests()).toBe(2);
+  await page.evaluate(() =>
+    window.voiceTest.emit({
+      type: "response.done",
+      response: { id: "automatic-reply", status: "incomplete" },
+    }),
+  );
+  await page.clock.runFor(50);
+  expect(await typedItems()).toBe(2);
+  expect(await responseRequests()).toBe(3);
 });
 
 test("provider errors keep voice active until the data channel closes", async ({

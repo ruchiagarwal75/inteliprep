@@ -100,12 +100,12 @@ it("asks Realtime to cap spoken replies and preserve turn-taking", async () => {
     const form = transport.mock.calls[0][1]?.body;
     if (!(form instanceof FormData)) throw Error("Expected call setup form");
     expect(JSON.parse(String(form.get("session")))).toMatchObject({
-      max_output_tokens: 400,
+      max_output_tokens: 1000,
       audio: {
         input: {
           turn_detection: {
             type: "semantic_vad",
-            eagerness: "low",
+            eagerness: "medium",
             create_response: true,
             interrupt_response: false,
           },
