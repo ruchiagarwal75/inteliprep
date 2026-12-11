@@ -8,7 +8,7 @@ export function voiceUserId() {
   return id;
 }
 export function voiceApi(
-  kind: "voiceStart" | "voiceEvent" | "end",
+  kind: "voiceStart" | "voiceEvent" | "voiceReview" | "end",
   route: string,
   handler: (request: Request) => Promise<Response>,
 ) {

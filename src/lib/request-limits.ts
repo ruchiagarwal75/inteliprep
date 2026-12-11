@@ -25,6 +25,7 @@ export const REQUEST_LIMITS = {
   guestPlayIp: [180, 1800, 6000],
   voiceStart: [3, 10, 20],
   voiceEvent: [180, 3000, 10000],
+  voiceReview: [8, 120, 240],
 } as const;
 export type RequestKind = keyof typeof REQUEST_LIMITS;
 type Counter = { count: number; expiresAt: number };

@@ -8,6 +8,7 @@ import { InterviewScorecard } from "@/components/interview-scorecard";
 import { useInterviewTimer } from "@/components/use-interview-timer";
 import { voicePhaseTitle } from "@/lib/voice/pacing";
 import { VoiceTranscript, VoiceTranscriptLimit } from "@/lib/voice/transcript";
+import { summarizeVoiceBoard } from "@/lib/voice/board-summary";
 import {
   latestVoiceTurns,
   voiceTurnKey,
@@ -81,6 +82,7 @@ export function VoiceWorkspace({
     [muteRemaining, setMuteRemaining] = useState(300),
     [level, setLevel] = useState(0),
     [speaking, setSpeaking] = useState(false),
+    [reviewing, setReviewing] = useState(false),
     [micPaused, setMicPaused] = useState(false),
     [ended, setEnded] = useState(initial.hasEnded),
     [busy, setBusy] = useState(false),
@@ -98,6 +100,10 @@ export function VoiceWorkspace({
     initial.interview.timing,
     initial.clockOffsetMs,
     ended,
+  );
+  const latestBoardSummary = useCallback(
+    () => summarizeVoiceBoard(board.current.elements),
+    [],
   );
   const post = useCallback(
     async (action: string, body: unknown) => {
@@ -170,6 +176,7 @@ export function VoiceWorkspace({
           total: 5,
         };
         setPhase(next);
+        if (state.phaseIndex > 0) call?.beginDesignStage();
         await persist({ phase: next });
         call?.context(
           `Current interview stage: ${next.title}. Remaining interview seconds: ${Math.max(0, Math.ceil((Date.parse(state.deadlineAt) - Date.parse(state.serverTime)) / 1000))}. Use this quietly for pacing; do not announce a time cue.`,
@@ -204,16 +211,16 @@ export function VoiceWorkspace({
         );
         setStatus("Not saved");
       });
-      serverQueue.current = serverQueue.current
-        .catch(() => {})
-        .then(() => upload(turn))
-        .catch((cause) => {
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : "Transcript saving failed.",
-          );
-        });
+      const work = serverQueue.current.catch(() => {}).then(() => upload(turn));
+      serverQueue.current = work.catch((cause) => {
+        setError(
+          cause instanceof Error ? cause.message : "Transcript saving failed.",
+        );
+      });
+      return work.then(
+        () => true,
+        () => false,
+      );
     },
     [persist, upload, initial.messages, recorder],
   );
@@ -380,7 +387,15 @@ export function VoiceWorkspace({
       }
       try {
         const result = recorder.accept(event);
-        for (const turn of result.turns) record(turn);
+        let spokenTurn: VoiceTurn | undefined;
+        let spokenSave: Promise<boolean> | undefined;
+        for (const turn of result.turns) {
+          const save = record(turn);
+          if (turn.role === "user" && turn.segmentId === result.speech?.id) {
+            spokenTurn = turn;
+            spokenSave = save;
+          }
+        }
         setMessages(recorder.live());
         if (
           result.type ===
@@ -392,6 +407,13 @@ export function VoiceWorkspace({
           );
         if (recorder.status().full && !ending.current)
           void finish("transcript_limit");
+        if (result.speech && !ending.current)
+          call?.answerAfterClarify({
+            ...result.speech,
+            turnId: spokenTurn?.itemId,
+            saved: spokenSave,
+            boardSummary: latestBoardSummary,
+          });
         if (result.usage)
           void post("usage", result.usage).catch(() =>
             setError(
@@ -423,7 +445,16 @@ export function VoiceWorkspace({
         );
       }
     },
-    [recorder, record, persist, post, call, continueText, finish],
+    [
+      recorder,
+      record,
+      persist,
+      post,
+      call,
+      continueText,
+      finish,
+      latestBoardSummary,
+    ],
   );
   useEffect(() => {
     endForLimit.current = () => {
@@ -446,6 +477,7 @@ export function VoiceWorkspace({
         setLevel(0);
       }
       setSpeaking(call.speaking);
+      setReviewing(call.reviewingDesign);
       setMicPaused(call.micPaused);
       if (call.isMuted) setMuteRemaining(call.muteRemainingSeconds());
       if (call.idleExpired() && !ending.current && !idleTriggered.current) {
@@ -493,8 +525,9 @@ export function VoiceWorkspace({
     if (!content || !call || busy || ended || timer.isExpiredNow() || lost)
       return;
     try {
+      const designReply = call.designStageStarted;
       const turn = recorder.typed(content, action);
-      record(turn);
+      const savedTurn = record(turn);
       setMessages(recorder.live());
       if (recorder.status().full) {
         setDraft("");
@@ -502,8 +535,19 @@ export function VoiceWorkspace({
         await finish("transcript_limit");
         return;
       }
-      await serverQueue.current;
-      call.text(turn.itemId, content);
+      if (designReply) {
+        call.answerAfterClarify({
+          id: turn.itemId,
+          text: content,
+          turnId: turn.itemId,
+          typed: true,
+          saved: savedTurn,
+          boardSummary: latestBoardSummary,
+        });
+      } else {
+        await serverQueue.current;
+        call.text(turn.itemId, content);
+      }
       setDraft("");
       await persist({ draftText: "" });
     } catch (cause) {
@@ -604,9 +648,16 @@ export function VoiceWorkspace({
               className={speaking ? styles.speaking : ""}
               aria-live="polite"
             >
-              {micPaused
-                ? "Interviewer speaking, mic paused"
-                : "Interviewer listening"}
+              {reviewing && !lost && !ended ? (
+                <span className={styles.reviewing}>
+                  <span className={styles.spinner} aria-hidden="true" />
+                  Reviewing your design...
+                </span>
+              ) : micPaused ? (
+                "Interviewer speaking, mic paused"
+              ) : (
+                "Interviewer listening"
+              )}
             </span>
             <label>
               Mic{" "}

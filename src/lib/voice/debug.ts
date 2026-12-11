@@ -3,6 +3,11 @@ function field(value: unknown, key: string): unknown {
     return Reflect.get(value, key);
 }
 
+export function realtimeTurnDetection(event: unknown): unknown {
+  const audio = field(field(event, "session"), "audio");
+  return field(field(audio, "input"), "turn_detection");
+}
+
 function logLine(type: string, details: string) {
   const now = new Date();
   const time = `${now.toTimeString().slice(0, 8)}.${String(now.getMilliseconds()).padStart(3, "0")}`;
@@ -20,8 +25,7 @@ export function logVoiceDebug(event: unknown, interviewerPlaying: boolean) {
   switch (type) {
     case "session.created":
     case "session.updated": {
-      const audio = field(field(event, "session"), "audio");
-      const turnDetection = field(field(audio, "input"), "turn_detection");
+      const turnDetection = realtimeTurnDetection(event);
       logLine(type, ` turn_detection=${JSON.stringify(turnDetection)}`);
       break;
     }

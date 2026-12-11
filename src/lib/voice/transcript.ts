@@ -241,7 +241,7 @@ export class VoiceTranscript {
         this.items.delete(id);
         this.failedTranscriptions.add(id);
       }
-      return { turns, type: event.type };
+      return { turns, type: event.type, speech: { id, text: "" } };
     }
     if (id && this.failedTranscriptions.has(id)) return { turns };
     if (
@@ -339,6 +339,11 @@ export class VoiceTranscript {
     return {
       turns,
       usage,
+      speech:
+        event.type ===
+          "conversation.item.input_audio_transcription.completed" && id
+          ? { id, text: event.transcript ?? "" }
+          : undefined,
       transcriptionUsage:
         event.type ===
           "conversation.item.input_audio_transcription.completed" &&
