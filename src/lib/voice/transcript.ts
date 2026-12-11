@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { VOICE_DIAGRAM_ITEM_PREFIX } from "./board-summary";
 import { voiceTurnSchema, voiceUsageSchema, type VoiceTurn } from "./protocol";
 import type { ChatMessage } from "@/lib/chat";
 import { VOICE_TURN_CAP, voiceTranscriptStatus } from "./limits";
@@ -254,6 +255,7 @@ export class VoiceTranscript {
         event.type === "conversation.item.added" ||
         event.type === "response.output_item.added") &&
       event.item &&
+      !event.item.id.startsWith(VOICE_DIAGRAM_ITEM_PREFIX) &&
       (event.item.role === "assistant" || event.item.role === "user")
     ) {
       const item = this.item(event.item.id, event.item.role);

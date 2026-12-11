@@ -59,10 +59,8 @@ export function VoiceWorkspace({
   const { storage, request } = useCandidateAccount();
   const saved = useRef(initial),
     board = useRef(initial.whiteboard),
-    boardKey = useRef(
-      whiteboardContentKey(initial.whiteboard) +
-        JSON.stringify(initial.whiteboard.appState),
-    ),
+    boardContentKey = useRef(whiteboardContentKey(initial.whiteboard)),
+    boardViewKey = useRef(JSON.stringify(initial.whiteboard.appState)),
     committed = useRef(initial.revision),
     localQueue = useRef<Promise<void>>(Promise.resolve()),
     serverQueue = useRef<Promise<void>>(Promise.resolve()),
@@ -436,6 +434,10 @@ export function VoiceWorkspace({
     if (call) return call.subscribe(onEvent);
   }, [call, onEvent]);
   useEffect(() => {
+    if (initial.whiteboard.elements.length)
+      call?.updateDiagram(initial.whiteboard.elements);
+  }, [call, initial.whiteboard]);
+  useEffect(() => {
     if (!call || ended) return;
     const meter = setInterval(() => {
       try {
@@ -519,9 +521,17 @@ export function VoiceWorkspace({
   function changeBoard(scene: WhiteboardScene) {
     if (ending.current || ended || timer.isExpiredNow()) return;
     board.current = scene;
-    const key = whiteboardContentKey(scene) + JSON.stringify(scene.appState);
-    if (key === boardKey.current) return;
-    boardKey.current = key;
+    const contentKey = whiteboardContentKey(scene);
+    const viewKey = JSON.stringify(scene.appState);
+    if (
+      contentKey === boardContentKey.current &&
+      viewKey === boardViewKey.current
+    )
+      return;
+    if (contentKey !== boardContentKey.current)
+      call?.updateDiagram(scene.elements);
+    boardContentKey.current = contentKey;
+    boardViewKey.current = viewKey;
     // Meter renders also trigger editor callbacks. Save actual drawing changes,
     // and do not postpone a pending save while the candidate keeps drawing.
     if (saveTimer.current) return;

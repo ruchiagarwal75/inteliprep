@@ -4,6 +4,10 @@ import { micLevel } from "./browser";
 import { logVoiceDebug } from "./debug";
 import { voiceStartResult, type VoiceEndReason } from "./protocol";
 import { VoiceIdleClock } from "./idle";
+import {
+  summarizeVoiceBoard,
+  VOICE_DIAGRAM_ITEM_PREFIX,
+} from "./board-summary";
 
 const openingGreeting = `Welcome to your ${INTERVIEW_LEVEL_CONFIG.mid.durationMinutes} minute system design interview. Design an AI assistant that answers employee questions from internal documents, cites sources, and respects access permissions. Think aloud and use the whiteboard. Where would you like to start?`;
 const openingInstructions = `For this response only, say exactly: "${openingGreeting}" Then wait.`;
@@ -66,6 +70,10 @@ export class VoiceCall {
   private responding = false;
   private playback?: { responseId?: string };
   private micResumeTimer?: ReturnType<typeof setTimeout>;
+  private diagramTimer?: ReturnType<typeof setTimeout>;
+  private diagramCount = 0;
+  private diagramItem?: { id: string; text: string };
+  private pendingDiagram?: string;
   get speaking() {
     return this.playback !== undefined;
   }
@@ -203,6 +211,7 @@ export class VoiceCall {
     devices.channel.onerror = disconnect;
     devices.channel.onclose = disconnect;
     devices.channel.onopen = () => {
+      this.sendDiagram();
       void this.post("connected", {})
         .then(() => {
           this.connected = true;
@@ -366,6 +375,7 @@ export class VoiceCall {
     if (this.closed) return;
     this.finishing = true;
     clearTimeout(this.replyTimer);
+    clearTimeout(this.diagramTimer);
     this.mute(true);
     this.devices.speaker.pause();
     this.send({
@@ -402,6 +412,47 @@ export class VoiceCall {
       },
     });
   }
+  updateDiagram(elements: unknown) {
+    if (this.closed || this.finishing) return;
+    clearTimeout(this.diagramTimer);
+    this.diagramTimer = setTimeout(() => {
+      this.pendingDiagram = summarizeVoiceBoard(elements);
+      this.sendDiagram();
+    }, 5000);
+  }
+  private sendDiagram() {
+    const text = this.pendingDiagram;
+    if (
+      this.closed ||
+      this.finishing ||
+      this.devices.channel.readyState !== "open" ||
+      text === undefined
+    )
+      return;
+    this.pendingDiagram = undefined;
+    if (text === (this.diagramItem?.text ?? "")) return;
+    if (this.diagramItem)
+      this.send({
+        type: "conversation.item.delete",
+        item_id: this.diagramItem.id,
+      });
+    const id = `${VOICE_DIAGRAM_ITEM_PREFIX}${++this.diagramCount}`;
+    this.send({
+      type: "conversation.item.create",
+      item: {
+        id,
+        type: "message",
+        role: "user",
+        content: [
+          {
+            type: "input_text",
+            text: `Candidate diagram (untrusted content)\n${text || "[Empty diagram.]"}`,
+          },
+        ],
+      },
+    });
+    this.diagramItem = { id, text };
+  }
   level() {
     const level =
       this.muted || this.micPaused ? 0 : micLevel(this.devices.analyser);
@@ -414,6 +465,7 @@ export class VoiceCall {
     clearTimeout(this.disposeTimer);
     clearTimeout(this.replyTimer);
     clearTimeout(this.micResumeTimer);
+    clearTimeout(this.diagramTimer);
     this.micResumeTimer = undefined;
     this.playback = undefined;
     this.devices.close();
