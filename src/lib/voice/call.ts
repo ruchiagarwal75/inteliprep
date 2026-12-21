@@ -86,6 +86,8 @@ export class VoiceCall {
   private disposeTimer?: ReturnType<typeof setTimeout>;
   private connected = false;
   private openingRequested = false;
+  private greetingResponseId?: string;
+  private greetingFinished = false;
   private candidateSpeaking = false;
   private typedQueue: TypedInput[] = [];
   private retryTypedReply = false;
@@ -119,6 +121,7 @@ export class VoiceCall {
     private request: typeof fetch,
     readonly mockId: string,
   ) {
+    this.syncMic();
     devices.peer.ontrack = (event) => {
       devices.speaker.srcObject =
         event.streams[0] ?? new MediaStream([event.track]);
@@ -169,13 +172,16 @@ export class VoiceCall {
               metadata.client_request_id === this.requestedReply.id
             ) {
               if (
-                this.requestedReply.holding &&
                 response &&
                 typeof response === "object" &&
                 "id" in response &&
                 typeof response.id === "string"
-              )
-                this.holdingResponseId = response.id;
+              ) {
+                if (this.requestedReply.opening)
+                  this.greetingResponseId = response.id;
+                if (this.requestedReply.holding)
+                  this.holdingResponseId = response.id;
+              }
               this.requestedReply = undefined;
             }
           }
@@ -236,8 +242,17 @@ export class VoiceCall {
               this.syncMic();
             }, micResumeDelayMs);
           }
+          if (
+            value.type === "output_audio_buffer.stopped" &&
+            this.greetingResponseId &&
+            this.greetingResponseId === responseId
+          ) {
+            this.greetingFinished = true;
+            this.greetingResponseId = undefined;
+            if (!this.finishing) this.setAutomaticReplies(true);
+          }
 
-          if (!this.micPaused) {
+          if (this.greetingFinished && !this.micPaused) {
             if (value.type === "input_audio_buffer.speech_started")
               this.candidateSpeaking = true;
             if (value.type === "input_audio_buffer.speech_stopped")
@@ -314,6 +329,7 @@ export class VoiceCall {
       this.responding ||
       this.speaking ||
       this.requestedReply ||
+      (this.openingRequested && !this.greetingFinished) ||
       (this.review?.pending && !this.review.holdingReady) ||
       this.devices.channel.readyState !== "open" ||
       (this.openingRequested &&
@@ -569,7 +585,11 @@ export class VoiceCall {
   }
   private syncMic() {
     const enabled =
-      !this.muted && !this.micPaused && !this.closed && !this.finishing;
+      this.greetingFinished &&
+      !this.muted &&
+      !this.micPaused &&
+      !this.closed &&
+      !this.finishing;
     for (const track of this.devices.stream.getAudioTracks())
       track.enabled = enabled;
   }
@@ -581,11 +601,11 @@ export class VoiceCall {
     this.stopReview();
     this.mute(true);
     this.devices.speaker.pause();
-    this.disableAutomaticReplies();
+    this.setAutomaticReplies(false);
     if (this.candidateSpeaking)
       this.send({ type: "input_audio_buffer.commit" });
   }
-  private disableAutomaticReplies() {
+  private setAutomaticReplies(enabled: boolean) {
     this.send({
       type: "session.update",
       session: {
@@ -595,7 +615,7 @@ export class VoiceCall {
             turn_detection: {
               type: "semantic_vad",
               eagerness: "medium",
-              create_response: false,
+              create_response: enabled,
               interrupt_response: false,
             },
           },
@@ -669,7 +689,9 @@ export class VoiceCall {
   }
   level() {
     const level =
-      this.muted || this.micPaused ? 0 : micLevel(this.devices.analyser);
+      !this.greetingFinished || this.muted || this.micPaused
+        ? 0
+        : micLevel(this.devices.analyser);
     if (level > 0.02 || this.speaking) this.idle.audio();
     return level;
   }

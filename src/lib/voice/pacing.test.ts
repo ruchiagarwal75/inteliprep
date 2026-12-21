@@ -118,7 +118,7 @@ it("asks Realtime to cap spoken replies and preserve turn-taking", async () => {
           turn_detection: {
             type: "semantic_vad",
             eagerness: "medium",
-            create_response: true,
+            create_response: false,
             interrupt_response: false,
           },
         },

@@ -653,7 +653,9 @@ test("mocked call supports typing, mute, turn-taking, board saving and the exist
   ).toBeVisible();
   expect(
     await page.evaluate(() =>
-      window.voiceTest.commands.find(({ type }) => type === "session.update"),
+      window.voiceTest.commands
+        .filter(({ type }) => type === "session.update")
+        .at(-1),
     ),
   ).toMatchObject({
     session: {

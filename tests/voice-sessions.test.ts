@@ -354,7 +354,7 @@ it("sets all configuration on the server and never returns a provider key or cal
         turn_detection: {
           type: "semantic_vad",
           eagerness: "medium",
-          create_response: true,
+          create_response: false,
           interrupt_response: false,
         },
         transcription: { model: "gpt-4o-mini-transcribe", language: "en" },

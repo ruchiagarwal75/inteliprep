@@ -31,11 +31,12 @@ function fixture() {
     readyState: "open",
     send: (text: string) => commands.push(JSON.parse(text)),
   } as unknown as RTCDataChannel;
+  const micTrack = { enabled: true };
   const devices = {
     channel,
     peer: {},
     speaker: { play: vi.fn().mockResolvedValue(undefined) },
-    stream: { getAudioTracks: () => [] },
+    stream: { getAudioTracks: () => [micTrack] },
     close: vi.fn(),
   } as unknown as VoiceDevices;
   const request = vi.fn<typeof fetch>(async (url) =>
@@ -75,9 +76,12 @@ function fixture() {
     });
     emit({ type: "output_audio_buffer.stopped", response_id: responseId });
   };
-  const open = async () => {
+  const connect = async () => {
     channel.onopen?.(new Event("open"));
     await vi.runAllTimersAsync();
+  };
+  const open = async () => {
+    await connect();
     startAudio();
     finishAudio();
     commands.length = 0;
@@ -112,6 +116,8 @@ function fixture() {
     outputs,
     reviews,
     request,
+    connect,
+    micTrack,
     open,
     startDesign,
     startAudio,
@@ -121,6 +127,47 @@ function fixture() {
     tool,
   };
 }
+
+it("plays the greeting before enabling the microphone and automatic replies", async () => {
+  const { commands, connect, emit, micTrack, replies, startAudio } = fixture();
+  expect(micTrack.enabled).toBe(false);
+  emit({ type: "input_audio_buffer.speech_started" });
+  await connect();
+  expect(replies()).toHaveLength(1);
+  expect(replies()[0].response?.instructions).toContain(
+    "Welcome to your 30 minute system design interview.",
+  );
+  const greetingId = startAudio();
+  emit({
+    type: "response.done",
+    response: { id: greetingId, status: "completed" },
+  });
+  emit({ type: "output_audio_buffer.stopped", response_id: "other_reply" });
+  expect(commands.filter(({ type }) => type === "session.update")).toEqual([]);
+  expect(micTrack.enabled).toBe(false);
+
+  emit({ type: "output_audio_buffer.stopped", response_id: greetingId });
+  expect(commands.filter(({ type }) => type === "session.update")).toEqual([
+    expect.objectContaining({
+      session: {
+        type: "realtime",
+        audio: {
+          input: {
+            turn_detection: {
+              type: "semantic_vad",
+              eagerness: "medium",
+              create_response: true,
+              interrupt_response: false,
+            },
+          },
+        },
+      },
+    }),
+  ]);
+  await vi.advanceTimersByTimeAsync(300);
+  expect(micTrack.enabled).toBe(true);
+  expect(replies()).toHaveLength(1);
+});
 
 function diagram(label: string) {
   const box = { x: 0, y: 0, width: 100, height: 60 };

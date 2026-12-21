@@ -65,7 +65,8 @@ The official docs were reachable during implementation:
   the provider call ID and returns only the SDP answer and public mock state.
   The browser receives no OpenAI key. See [WebRTC setup](https://developers.openai.com/api/docs/guides/realtime-webrtc).
 - Semantic VAD uses `eagerness: medium`, `interrupt_response: false` and
-  `create_response: true` throughout the call. Headset noise reduction uses
+  automatic replies enabled after the opening greeting finishes playing.
+  Headset noise reduction uses
   `audio.input.noise_reduction.type: near_field`. See
   [VAD configuration](https://developers.openai.com/api/docs/guides/realtime-vad)
   and [call configuration](https://developers.openai.com/api/reference/resources/realtime/subresources/calls/methods/create).
