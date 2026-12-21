@@ -691,33 +691,44 @@ it("warns at 180, saves 200 voice turns and hangs up at the cap without a refund
     ).status,
   ).toBe(400);
 });
-it("advances after a candidate closes Clarify once the stage minimum is met", async () => {
+it.each([
+  { role: "user", content: "Okay, those are all my questions.", phaseIndex: 1 },
+  { role: "user", content: "I need some time to draw.", phaseIndex: 0 },
+  { role: "assistant", content: "Those are all my questions.", phaseIndex: 0 },
+])(
+  "carries only candidate completion forward from $role: $content",
+  async ({ role, content, phaseIndex }) => {
+    await grant();
+    const id = crypto.randomUUID();
+    expect((await begin(id)).status).toBe(200);
+    await db.operator`update interview_admin.voice_sessions set phase_entered_at=now()-interval '3 minutes 30 seconds',setup_at=now()-interval '3 minutes 30 seconds' where mock_id=${id}`;
+    await expect(
+      saveVoiceTurn(user, id, {
+        itemId: "early",
+        position: 0,
+        role,
+        content,
+        typed: role === "user",
+      }),
+    ).resolves.toMatchObject({ phaseIndex: 0 });
+    await db.operator`update interview_admin.voice_sessions set phase_entered_at=now()-interval '4 minutes 10 seconds',setup_at=now()-interval '4 minutes 10 seconds' where mock_id=${id}`;
+    await expect(
+      saveVoiceTurn(user, id, {
+        itemId: "walkthrough",
+        position: 1,
+        role: "user",
+        content: "The client sends the request to the server.",
+        typed: true,
+      }),
+    ).resolves.toMatchObject({ phaseIndex });
+  },
+);
+
+it("carries a closing phrase in a merged spoken turn into a later revision", async () => {
   await grant();
   const id = crypto.randomUUID();
   expect((await begin(id)).status).toBe(200);
   await db.operator`update interview_admin.voice_sessions set phase_entered_at=now()-interval '3 minutes 30 seconds',setup_at=now()-interval '3 minutes 30 seconds' where mock_id=${id}`;
-  const save = (position: number, content: string) =>
-    saveVoiceTurn(user, id, {
-      itemId: `typed-${position}`,
-      position,
-      role: "user",
-      content,
-      typed: true,
-    });
-  await expect(save(0, "Those are all my questions.")).resolves.toMatchObject({
-    phaseIndex: 0,
-  });
-  await db.operator`update interview_admin.voice_sessions set phase_entered_at=now()-interval '4 minutes 10 seconds',setup_at=now()-interval '4 minutes 10 seconds' where mock_id=${id}`;
-  await expect(save(1, "Let's move to the design.")).resolves.toMatchObject({
-    phaseIndex: 1,
-  });
-});
-
-it("advances from Clarify when the closing phrase is appended to a spoken turn", async () => {
-  await grant();
-  const id = crypto.randomUUID();
-  expect((await begin(id)).status).toBe(200);
-  await db.operator`update interview_admin.voice_sessions set phase_entered_at=now()-interval '4 minutes 10 seconds',setup_at=now()-interval '4 minutes 10 seconds' where mock_id=${id}`;
   const first = {
     itemId: "first",
     segmentId: "first",
@@ -728,12 +739,22 @@ it("advances from Clarify when the closing phrase is appended to a spoken turn",
   await expect(saveVoiceTurn(user, id, first)).resolves.toMatchObject({
     phaseIndex: 0,
   });
+  const second = {
+    ...first,
+    segmentId: "second",
+    revision: 1,
+    content: `${first.content}\n\nYeah, I think that's all my questions.`,
+  };
+  await expect(saveVoiceTurn(user, id, second)).resolves.toMatchObject({
+    phaseIndex: 0,
+  });
+  await db.operator`update interview_admin.voice_sessions set phase_entered_at=now()-interval '4 minutes 10 seconds',setup_at=now()-interval '4 minutes 10 seconds' where mock_id=${id}`;
   await expect(
     saveVoiceTurn(user, id, {
-      ...first,
-      segmentId: "second",
-      revision: 1,
-      content: `${first.content}\n\nThose are all my questions.`,
+      ...second,
+      segmentId: "third",
+      revision: 2,
+      content: `${second.content}\n\nThe client sends the request to the server.`,
     }),
   ).resolves.toMatchObject({ phaseIndex: 1 });
 });

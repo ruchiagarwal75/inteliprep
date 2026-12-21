@@ -25,7 +25,10 @@ import {
 } from "./protocol";
 import { chatMessageSchema } from "@/lib/chat";
 import { MAX_TRANSCRIPT_BYTES } from "@/lib/interview-transcript";
-import { inferCandidateAction } from "@/lib/candidate-actions";
+import {
+  inferCandidateAction,
+  signalsClarifyCompletion,
+} from "@/lib/candidate-actions";
 import { nextVoicePhase } from "./pacing";
 import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
 import { interviewDurationSchema } from "@/lib/interview-timer";
@@ -327,7 +330,17 @@ export async function saveVoiceTurn(
             root ? turn.content.slice(root.content.length + 2) : turn.content,
           ))
         : undefined;
-    const readyToDraw = session.phase_index === 0 && action === "draw";
+    const readyToDraw =
+      turn.role === "user" &&
+      session.phase_index === 0 &&
+      (action === "draw" ||
+        next.some(
+          ({ role, revision, content }) =>
+            role === "user" &&
+            (revision > 0
+              ? content.split("\n\n").some(signalsClarifyCompletion)
+              : signalsClarifyCompletion(content)),
+        ));
     if (turn.role === "user" && (!root || readyToDraw)) {
       const next = nextVoicePhase(
         {

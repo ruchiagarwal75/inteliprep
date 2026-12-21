@@ -30,6 +30,21 @@ type ActionMessage = {
   action?: CandidateAction;
 };
 
+export function signalsClarifyCompletion(content: string): boolean {
+  const text = content
+    .trim()
+    .replaceAll("’", "'")
+    .replace(/^(?:(?:okay|ok|so|yeah|alright|um|i\s+think)[,.\s]+){1,3}/iu, "");
+  return (
+    /^(?:(?:those are|that's|that is) all (?:of )?my questions(?: for now)?|(?:i'm|i am) (?:done|finished) with (?:the )?requirements)(?:[.!](?:\s|$)|$)/iu.test(
+      text,
+    ) ||
+    /^(?:let's|let us) move (?:on )?to (?:the )?(?:high[- ]level )?design\b/iu.test(
+      text,
+    )
+  );
+}
+
 /** Recognize explicit readiness/pause requests; ordinary design prose stays data. */
 export function inferCandidateAction(
   content: string,
@@ -43,12 +58,7 @@ export function inferCandidateAction(
   )
     return "explain";
   if (
-    /^(?:(?:those are|that's|that is) all (?:of )?my questions(?: for now)?|(?:i'm|i am) (?:done|finished) with (?:the )?requirements)(?:[.!](?:\s|$)|$)/u.test(
-      text,
-    ) ||
-    /^(?:let's|let us) move (?:on )?to (?:the )?(?:high[- ]level )?design\b/u.test(
-      text,
-    ) ||
+    signalsClarifyCompletion(text) ||
     /^(?:please\s+)?(?:pause\b|wait\b|hold on\b|give me (?:a moment|some time|time|a break)\b|(?:don't|do not) (?:ask|review)\b|let me (?:draw|finish|keep drawing|take a break)\b)/u.test(
       text,
     ) ||
