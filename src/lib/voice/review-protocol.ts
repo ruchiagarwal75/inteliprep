@@ -7,7 +7,7 @@ export const VOICE_REVIEW_TOOL = {
   type: "function",
   name: "review_design",
   description:
-    "Call silently after Clarify, when the candidate finishes a complete design explanation or asks what to cover next. Returns one follow-up question or empty text.",
+    'Call after Clarify, when the candidate finishes a complete design explanation or asks what to cover next. Say nothing or say only "Let me look at that." Returns one follow-up question or empty text.',
   parameters: {
     type: "object",
     properties: {},

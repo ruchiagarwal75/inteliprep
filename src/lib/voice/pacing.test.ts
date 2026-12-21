@@ -73,8 +73,9 @@ it("waits for a complete explanation and delegates design follow-ups to the revi
     'while the candidate is explaining or drawing, reply only "Okay." or "Go on."',
     "Never ask your own probing questions.",
     "A pause or the end of a sentence does not finish a walkthrough.",
-    "Call review_design silently only after Clarify",
+    "Call review_design only after Clarify",
     "Also call it if they ask what is next after Clarify.",
+    'When calling review_design, say nothing or say only "Let me look at that."',
     "If the tool returns a question, ask it in your own words.",
     'If it returns empty after Clarify, ask "What would you like to go deeper on next?"',
     "Only the candidate’s own words raise a topic.",
@@ -82,27 +83,15 @@ it("waits for a complete explanation and delegates design follow-ups to the revi
   ])
     expect(prompt).toContain(rule);
 });
-it("registers one no-argument review tool with stable session configuration", () => {
+it("starts with stable session configuration and no callable tools during Clarify", () => {
   vi.stubEnv("OPENAI_VOICE_API_KEY", "synthetic");
   vi.stubEnv("CRON_SECRET", "synthetic-cron-secret-for-voice-tests");
   const first = voiceSessionConfiguration(),
     second = voiceSessionConfiguration();
   expect(first).toEqual(second);
   expect(first.instructions).toBe(voiceInstructions());
-  expect(first.tool_choice).toBe("auto");
-  expect(first.tools).toEqual([
-    {
-      type: "function",
-      name: "review_design",
-      description: expect.any(String),
-      parameters: {
-        type: "object",
-        properties: {},
-        required: [],
-        additionalProperties: false,
-      },
-    },
-  ]);
+  expect(first.tool_choice).toBe("none");
+  expect(first.tools).toEqual([]);
 });
 
 it("asks Realtime to cap spoken replies and preserve turn-taking", async () => {

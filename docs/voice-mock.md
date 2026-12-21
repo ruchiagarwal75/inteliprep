@@ -197,8 +197,10 @@ with the user role and the label `Candidate diagram (untrusted content)`.
 Board updates only supply context. The interviewer uses the current labels
 when discussing the candidate's design.
 
-After Clarify, the interviewer calls `review_design` silently when the candidate
-finishes a complete explanation or asks what to cover next. While the candidate
+The client registers `review_design` when the session leaves Clarify. The
+interviewer calls it when the candidate finishes a complete explanation or
+asks what to cover next. While invoking the tool, it stays silent or says
+only “Let me look at that.” While the candidate
 is still explaining or drawing, the interviewer gives a brief acknowledgment.
 The browser waits for the latest candidate turn to save and sends its ID and
 the latest diagram text to the review route. The reviewer uses the saved

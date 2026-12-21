@@ -8,7 +8,11 @@ import {
   summarizeVoiceBoard,
   VOICE_DIAGRAM_ITEM_PREFIX,
 } from "./board-summary";
-import { completedReviewCalls, voiceReviewResult } from "./review-protocol";
+import {
+  completedReviewCalls,
+  VOICE_REVIEW_TOOL,
+  voiceReviewResult,
+} from "./review-protocol";
 
 const openingGreeting = `Welcome to your ${INTERVIEW_LEVEL_CONFIG.mid.durationMinutes} minute system design interview. Design an AI assistant that answers employee questions from internal documents, cites sources, and respects access permissions. Think aloud and use the whiteboard. Where would you like to start?`;
 const openingInstructions = `For this response only, say exactly: "${openingGreeting}" Then wait.`;
@@ -389,8 +393,18 @@ export class VoiceCall {
     });
   }
   setStage(phaseIndex: number, context: string) {
+    const leavingClarify = this.phaseIndex === 0 && phaseIndex > 0;
     this.phaseIndex = phaseIndex;
     this.context(context);
+    if (leavingClarify && !this.finishing)
+      this.send({
+        type: "session.update",
+        session: {
+          type: "realtime",
+          tools: [VOICE_REVIEW_TOOL],
+          tool_choice: "auto",
+        },
+      });
   }
   private candidateSave(id: string) {
     const existing = this.candidateSaves.get(id);

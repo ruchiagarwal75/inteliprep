@@ -216,9 +216,41 @@ it("caps the scene graph summary at 1,500 characters", () => {
   expect(text).toContain("[Additional diagram text omitted.]");
 });
 
+it("registers the design review tool once when leaving Clarify", async () => {
+  const { call, commands, open, startDesign } = fixture();
+  await open();
+  call.setStage(0, "Current interview stage: Clarify.");
+  const updates = () =>
+    commands.filter(({ type }) => type === "session.update");
+  expect(updates()).toEqual([]);
+  startDesign();
+  call.setStage(2, "Current interview stage: Core design.");
+  expect(updates()).toEqual([
+    {
+      type: "session.update",
+      session: {
+        type: "realtime",
+        tool_choice: "auto",
+        tools: [
+          {
+            type: "function",
+            name: "review_design",
+            description: expect.any(String),
+            parameters: {
+              type: "object",
+              properties: {},
+              required: [],
+              additionalProperties: false,
+            },
+          },
+        ],
+      },
+    },
+  ]);
+});
+
 it("keeps automatic replies and sends no review for mid-walkthrough turns", async () => {
   const {
-    commands,
     commitSpeech,
     emit,
     open,
@@ -246,7 +278,6 @@ it("keeps automatic replies and sends no review for mid-walkthrough turns", asyn
   expect(reviews()).toHaveLength(0);
   expect(replies()).toHaveLength(0);
   expect(outputs()).toHaveLength(0);
-  expect(commands.some(({ type }) => type === "session.update")).toBe(false);
 });
 
 it("waits for late transcription and its save, then handles the function call once", async () => {
