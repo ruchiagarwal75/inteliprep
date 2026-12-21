@@ -592,8 +592,8 @@ it("keeps the holding line out of the transcript and waits for playback before r
       },
     },
   ]);
-  expect(replies()[0].response?.instructions).toMatch(
-    /^Say exactly "(Give me a moment\.|Let me think about that\.|One second, looking at your design\.)" and stop\.$/u,
+  expect(replies()[0].response?.instructions).toBe(
+    'Say exactly "Let me look at that." and stop.',
   );
   const holdingId = startAudio();
   expect(call.reviewingDesign).toBe(true);
@@ -606,7 +606,7 @@ it("keeps the holding line out of the transcript and waits for playback before r
     type: "response.output_audio_transcript.done",
     response_id: holdingId,
     item_id: "holding",
-    transcript: "Give me a moment.",
+    transcript: "Let me look at that.",
   });
   emit({
     type: "response.done",

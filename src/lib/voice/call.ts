@@ -24,11 +24,6 @@ const automaticReplyWaitMs = 1500;
 const micResumeDelayMs = 300;
 const designReplyBudgetMs = 20000;
 const holdingLineDelayMs = 4000;
-const holdingLines = [
-  "Give me a moment.",
-  "Let me think about that.",
-  "One second, looking at your design.",
-] as const;
 
 type TypedInput = { id: string; content: string };
 type ReplyRequest = {
@@ -396,7 +391,6 @@ export class VoiceCall {
   }
   private requestHoldingLine() {
     const id = `shardling_reply_${++this.requestNumber}`;
-    const line = holdingLines[Math.floor(Math.random() * holdingLines.length)];
     this.requestedReply = { id, opening: false, typed: false, holding: true };
     this.send({
       type: "response.create",
@@ -406,7 +400,7 @@ export class VoiceCall {
         input: [],
         output_modalities: ["audio"],
         metadata: { client_request_id: id, voice_holding: "true" },
-        instructions: `Say exactly "${line}" and stop.`,
+        instructions: 'Say exactly "Let me look at that." and stop.',
       },
     });
   }

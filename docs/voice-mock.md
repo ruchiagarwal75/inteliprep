@@ -222,8 +222,8 @@ contains an exact phrase from the candidate's own transcript. It logs the
 model, token counts, latency and outcome.
 
 The call bar shows “Reviewing your design...” until the actual reply starts.
-Four seconds into a pending review request the interviewer can play one short
-holding line. Holding lines stay out of the reviewer and grading transcript.
+Four seconds into a pending review request the interviewer can say “Let me
+look at that.” This line stays out of the reviewer and grading transcript.
 The browser returns the question as the tool output, then requests one reply.
 Clarify calls, review errors, timeouts, ungrounded outputs and transcription
 failures return empty output. Before a walkthrough, the empty result prompts

@@ -86,6 +86,17 @@ it("waits for a complete explanation and delegates design follow-ups to the revi
   ])
     expect(prompt).toContain(rule);
 });
+it("keeps interview internals out of spoken replies and allows only one filler line", () => {
+  const prompt = voiceInstructions();
+  for (const rule of [
+    'Never mention internal reviews, tools, steps, waiting, notes, or how you are running the interview. The only spoken filler is "Let me look at that."',
+    `Bad: "I'm waiting on the review step that's already in progress, so I won't move ahead until that finishes." Good: "Let me look at that."`,
+    `Bad: "I can't move to the next topic yet because that review step is still running." Good: "Okay."`,
+    'Bad: "Let me think about how to keep the discussion moving in a clean, neutral way." Good: "Okay."',
+  ])
+    expect(prompt).toContain(rule);
+});
+
 it("starts with stable session configuration and no callable tools during Clarify", () => {
   vi.stubEnv("OPENAI_VOICE_API_KEY", "synthetic");
   vi.stubEnv("CRON_SECRET", "synthetic-cron-secret-for-voice-tests");
