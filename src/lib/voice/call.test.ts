@@ -70,7 +70,7 @@ function fixture() {
       .filter((enabled) => enabled !== undefined);
   let replyNumber = 0;
   let responseId = "";
-  const startAudio = () => {
+  const createResponse = () => {
     responseId = `reply_${++replyNumber}`;
     emit({
       type: "response.created",
@@ -79,6 +79,10 @@ function fixture() {
         metadata: replies().at(-1)?.response?.metadata,
       },
     });
+    return responseId;
+  };
+  const startAudio = () => {
+    createResponse();
     emit({ type: "output_audio_buffer.started", response_id: responseId });
     return responseId;
   };
@@ -91,7 +95,7 @@ function fixture() {
   };
   const connect = async () => {
     channel.onopen?.(new Event("open"));
-    await vi.runAllTimersAsync();
+    await vi.advanceTimersByTimeAsync(1);
   };
   const open = async () => {
     await connect();
@@ -131,6 +135,7 @@ function fixture() {
     automaticReplies,
     request,
     connect,
+    createResponse,
     micTrack,
     open,
     startDesign,
@@ -182,6 +187,111 @@ it("plays the greeting before enabling the microphone and automatic replies", as
   expect(micTrack.enabled).toBe(true);
   expect(replies()).toHaveLength(1);
 });
+
+it.each(["failed", "cancelled"])(
+  "retries a %s greeting and waits for the new greeting to play",
+  async (status) => {
+    const {
+      automaticReplies,
+      commands,
+      connect,
+      emit,
+      finishAudio,
+      micTrack,
+      replies,
+      startAudio,
+    } = fixture();
+    await connect();
+    const first = startAudio();
+    emit({ type: "response.done", response: { id: first, status } });
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(commands).toContainEqual({ type: "output_audio_buffer.clear" });
+    expect(replies()).toHaveLength(2);
+    expect(replies()[1].response?.instructions).toBe(
+      replies()[0].response?.instructions,
+    );
+    emit({ type: "output_audio_buffer.stopped", response_id: first });
+    expect(automaticReplies()).toEqual([]);
+    expect(micTrack.enabled).toBe(false);
+
+    startAudio();
+    finishAudio();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(automaticReplies()).toEqual([true]);
+    expect(micTrack.enabled).toBe(true);
+    await vi.runAllTimersAsync();
+    expect(replies()).toHaveLength(2);
+  },
+);
+
+it("uses the original 30 second deadline when the greeting retry also fails", async () => {
+  const { automaticReplies, connect, createResponse, emit, micTrack, replies } =
+    fixture();
+  await connect();
+  const first = createResponse();
+  await vi.advanceTimersByTimeAsync(9999);
+  emit({ type: "response.done", response: { id: first, status: "failed" } });
+  await vi.advanceTimersByTimeAsync(1);
+  const second = createResponse();
+  emit({
+    type: "response.done",
+    response: { id: second, status: "cancelled" },
+  });
+  await vi.advanceTimersByTimeAsync(19998);
+  expect(replies()).toHaveLength(2);
+  expect(automaticReplies()).toEqual([]);
+  expect(micTrack.enabled).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(automaticReplies()).toEqual([true]);
+  expect(micTrack.enabled).toBe(true);
+});
+
+it.each(["no acknowledgement", "generation stuck", "playback stuck"])(
+  "opens the microphone and unblocks typed replies after 30 seconds with %s",
+  async (state) => {
+    const {
+      automaticReplies,
+      call,
+      commands,
+      connect,
+      emit,
+      micTrack,
+      replies,
+      startAudio,
+    } = fixture();
+    await connect();
+    const greetingId =
+      state === "no acknowledgement" ? "late-greeting" : startAudio();
+    if (state === "playback stuck")
+      emit({
+        type: "response.done",
+        response: { id: greetingId, status: "completed" },
+      });
+    call.text("candidate", answer);
+    await vi.advanceTimersByTimeAsync(29998);
+    expect(automaticReplies()).toEqual([]);
+    expect(micTrack.enabled).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(2);
+    expect(automaticReplies()).toEqual([true]);
+    expect(micTrack.enabled).toBe(true);
+    expect(replies()).toHaveLength(2);
+    expect(replies()[1].response?.instructions).toBeUndefined();
+    expect(commands).toContainEqual({ type: "output_audio_buffer.clear" });
+    expect(
+      commands.filter(({ type }) => type === "response.cancel"),
+    ).toHaveLength(state === "playback stuck" ? 0 : 1);
+
+    if (state === "no acknowledgement")
+      emit({
+        type: "response.created",
+        response: { id: greetingId, metadata: replies()[0].response?.metadata },
+      });
+    emit({ type: "output_audio_buffer.started", response_id: greetingId });
+    expect(micTrack.enabled).toBe(true);
+  },
+);
 
 function diagram(label: string) {
   const box = { x: 0, y: 0, width: 100, height: 60 };

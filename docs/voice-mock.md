@@ -66,6 +66,9 @@ The official docs were reachable during implementation:
   The browser receives no OpenAI key. See [WebRTC setup](https://developers.openai.com/api/docs/guides/realtime-webrtc).
 - Semantic VAD uses `eagerness: medium`, `interrupt_response: false` and
   automatic replies enabled after the opening greeting finishes playing.
+  The browser retries a failed or cancelled greeting once and enables the
+  microphone and automatic replies if playback has not finished 30 seconds
+  after the first greeting request.
   During a design review, VAD still commits candidate speech and automatic
   replies pause until the follow-up starts playing.
   Headset noise reduction uses

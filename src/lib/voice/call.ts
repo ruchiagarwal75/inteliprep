@@ -18,6 +18,7 @@ import {
 
 const openingGreeting = `Welcome to your ${INTERVIEW_LEVEL_CONFIG.mid.durationMinutes} minute system design interview. Design an AI assistant that answers employee questions from internal documents, cites sources, and respects access permissions. Think aloud and use the whiteboard. Where would you like to start?`;
 const openingInstructions = `For this response only, say exactly: "${openingGreeting}" Then wait.`;
+const greetingTimeoutMs = 30000;
 const handoffInstructions = `For this response only, say exactly: "${VOICE_DESIGN_HANDOFF}" Then wait.`;
 const emptyReviewInstructions = `For this response only, if the candidate has yet to walk through a design, say exactly: "${VOICE_DESIGN_HANDOFF}" Otherwise ask exactly: "What would you like to go deeper on next?" Then wait.`;
 const automaticReplyWaitMs = 1500;
@@ -89,6 +90,9 @@ export class VoiceCall {
   private openingRequested = false;
   private greetingResponseId?: string;
   private greetingFinished = false;
+  private greetingRetried = false;
+  private greetingTimer?: ReturnType<typeof setTimeout>;
+  private discardedGreetings = new Set<string>();
   private automaticReplies = false;
   private candidateSpeaking = false;
   private typedQueue: TypedInput[] = [];
@@ -154,62 +158,81 @@ export class VoiceCall {
             this.latestCandidateId = value.item_id;
             this.candidateSave(value.item_id);
           }
+          const response =
+            "response" in value &&
+            value.response &&
+            typeof value.response === "object"
+              ? value.response
+              : undefined;
           const responseId =
             "response_id" in value && typeof value.response_id === "string"
               ? value.response_id
-              : undefined;
+              : response && "id" in response && typeof response.id === "string"
+                ? response.id
+                : undefined;
+          if (responseId && this.discardedGreetings.has(responseId)) {
+            if (
+              value.type === "response.done" ||
+              value.type === "output_audio_buffer.cleared"
+            )
+              this.emit(value);
+            return;
+          }
           if (value.type === "response.created") {
-            this.responding = true;
-            this.automaticReplyAt = 0;
-            const response = "response" in value && value.response;
             const metadata =
-              response && typeof response === "object" && "metadata" in response
+              response && "metadata" in response
                 ? response.metadata
                 : undefined;
-            if (
-              this.requestedReply &&
+            const requestId =
               metadata &&
               typeof metadata === "object" &&
-              "client_request_id" in metadata &&
-              metadata.client_request_id === this.requestedReply.id
+              "client_request_id" in metadata
+                ? metadata.client_request_id
+                : undefined;
+            if (
+              responseId &&
+              metadata &&
+              typeof metadata === "object" &&
+              "voice_greeting" in metadata &&
+              metadata.voice_greeting === "true" &&
+              requestId !== this.requestedReply?.id
             ) {
-              if (
-                response &&
-                typeof response === "object" &&
-                "id" in response &&
-                typeof response.id === "string"
-              ) {
+              this.discardedGreetings.add(responseId);
+              return;
+            }
+            this.responding = true;
+            this.automaticReplyAt = 0;
+            if (this.requestedReply && requestId === this.requestedReply.id) {
+              if (responseId) {
                 if (this.requestedReply.opening)
-                  this.greetingResponseId = response.id;
-                if (this.requestedReply.review)
-                  this.reviewReplyId = response.id;
+                  this.greetingResponseId = responseId;
+                if (this.requestedReply.review) this.reviewReplyId = responseId;
               }
               this.requestedReply = undefined;
             }
           }
           if (value.type === "response.done") {
             this.responding = false;
-            const response = "response" in value && value.response;
+            const status =
+              response && "status" in response ? response.status : undefined;
+            if (
+              this.greetingResponseId &&
+              responseId === this.greetingResponseId &&
+              (status === "failed" || status === "cancelled")
+            )
+              this.retryGreeting();
             if (
               this.reviewReplyId &&
+              responseId === this.reviewReplyId &&
               response &&
-              typeof response === "object" &&
-              "id" in response &&
-              response.id === this.reviewReplyId &&
-              (("status" in response &&
-                (response.status === "failed" ||
-                  response.status === "cancelled")) ||
+              (status === "failed" ||
+                status === "cancelled" ||
                 ("output" in response &&
                   Array.isArray(response.output) &&
                   response.output.length === 0))
             )
               this.resumeAfterReview();
-            if (
-              response &&
-              typeof response === "object" &&
-              "status" in response &&
-              response.status === "failed"
-            ) {
+            if (response && status === "failed") {
               const details =
                 "status_details" in response && response.status_details;
               reportError(
@@ -260,11 +283,8 @@ export class VoiceCall {
             value.type === "output_audio_buffer.stopped" &&
             this.greetingResponseId &&
             this.greetingResponseId === responseId
-          ) {
-            this.greetingFinished = true;
-            this.greetingResponseId = undefined;
-            if (!this.finishing) this.setAutomaticReplies(true);
-          }
+          )
+            this.finishGreeting();
 
           if (this.greetingFinished && !this.micPaused) {
             if (value.type === "input_audio_buffer.speech_started")
@@ -322,6 +342,7 @@ export class VoiceCall {
     )
       return;
     this.requestedReply = undefined;
+    if (request.opening) this.retryGreeting();
     if (
       !("code" in error) ||
       error.code !== "conversation_already_has_active_response"
@@ -331,7 +352,6 @@ export class VoiceCall {
     }
     // Retry after the active reply. The typed items and tool output are
     // already in the conversation.
-    if (request.opening) this.openingRequested = false;
     if (request.review) this.review = request.review;
     this.retryTypedReply ||= request.typed;
     if (!this.responding && !this.speaking)
@@ -384,6 +404,11 @@ export class VoiceCall {
     };
     this.requestedReply = request;
     this.openingRequested = true;
+    if (opening)
+      this.greetingTimer ??= setTimeout(
+        () => this.skipGreeting(),
+        greetingTimeoutMs,
+      );
     if (review) {
       this.review = undefined;
     } else if (!opening) {
@@ -402,11 +427,53 @@ export class VoiceCall {
       type: "response.create",
       event_id: request.id,
       response: {
-        metadata: { client_request_id: request.id },
+        metadata: {
+          client_request_id: request.id,
+          ...(opening ? { voice_greeting: "true" } : {}),
+        },
         ...(review || typedHandoff ? { tool_choice: "none" } : {}),
         ...(instructions ? { instructions } : {}),
       },
     });
+  }
+  private retryGreeting() {
+    if (this.greetingRetried || this.greetingFinished || this.finishing) return;
+    this.greetingRetried = true;
+    this.discardGreetingAudio();
+    this.openingRequested = false;
+  }
+  private discardGreetingAudio(cancelled = false) {
+    if (this.greetingResponseId)
+      this.discardedGreetings.add(this.greetingResponseId);
+    this.greetingResponseId = undefined;
+    if (this.playback || cancelled)
+      this.send({ type: "output_audio_buffer.clear" });
+    this.playback = undefined;
+  }
+  private skipGreeting() {
+    const inFlight = this.responding || this.requestedReply?.opening === true;
+    if (inFlight) {
+      this.send({
+        type: "response.cancel",
+        response_id: this.greetingResponseId,
+      });
+      this.responding = false;
+    }
+    if (this.requestedReply?.opening) this.requestedReply = undefined;
+    this.discardGreetingAudio(inFlight);
+    clearTimeout(this.micResumeTimer);
+    this.micResumeTimer = undefined;
+    this.finishGreeting();
+    this.scheduleReply();
+  }
+  private finishGreeting() {
+    clearTimeout(this.greetingTimer);
+    this.greetingTimer = undefined;
+    this.greetingFinished = true;
+    this.openingRequested = true;
+    this.greetingResponseId = undefined;
+    if (!this.finishing && !this.closed) this.setAutomaticReplies(true);
+    this.syncMic();
   }
   private requestHoldingLine() {
     const id = `shardling_reply_${++this.requestNumber}`;
@@ -648,6 +715,7 @@ export class VoiceCall {
     if (this.closed) return;
     this.finishing = true;
     clearTimeout(this.replyTimer);
+    clearTimeout(this.greetingTimer);
     clearTimeout(this.diagramTimer);
     this.stopReview();
     this.mute(true);
@@ -755,6 +823,7 @@ export class VoiceCall {
     this.closed = true;
     clearTimeout(this.disposeTimer);
     clearTimeout(this.replyTimer);
+    clearTimeout(this.greetingTimer);
     clearTimeout(this.micResumeTimer);
     clearTimeout(this.diagramTimer);
     this.stopReview();
