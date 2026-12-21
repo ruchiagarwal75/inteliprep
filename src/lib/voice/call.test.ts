@@ -741,90 +741,148 @@ it("keeps speech in the conversation during a review and resumes automatic repli
   expect(replies()).toHaveLength(1);
 });
 
-it("keeps the holding line out of the transcript and waits for playback before replying to the tool", async () => {
-  const {
-    automaticReplies,
-    call,
-    commitSpeech,
-    emit,
-    finishAudio,
-    open,
-    outputs,
-    replies,
-    request,
-    saveSpeech,
-    startAudio,
-    startDesign,
-    tool,
-  } = fixture();
-  await open();
-  startDesign();
-  const transcript = new VoiceTranscript();
-  const saved: string[] = [];
-  call.subscribe((event) => {
-    for (const turn of transcript.accept(event).turns) saved.push(turn.content);
-  }, boardSummary);
-  const review = Promise.withResolvers<Response>();
-  request.mockReturnValueOnce(review.promise);
-  commitSpeech("slow");
-  saveSpeech("slow");
-  tool();
-  await vi.advanceTimersByTimeAsync(3999);
-  expect(replies()).toHaveLength(0);
-  await vi.advanceTimersByTimeAsync(2);
-  expect(replies()).toMatchObject([
-    {
-      response: {
-        conversation: "none",
-        input: [],
-        output_modalities: ["audio"],
-        metadata: { voice_holding: "true" },
-      },
-    },
-  ]);
-  expect(replies()[0].response?.instructions).toBe(
-    'Say exactly "Let me look at that." and stop.',
-  );
-  const holdingId = startAudio();
-  expect(call.reviewingDesign).toBe(true);
-  expect(automaticReplies()).toEqual([false]);
-  emit({
-    type: "response.output_item.added",
-    response_id: holdingId,
-    item: { id: "holding", role: "assistant" },
-  });
-  emit({
-    type: "response.output_audio_transcript.done",
-    response_id: holdingId,
-    item_id: "holding",
-    transcript: "Let me look at that.",
-  });
-  emit({
-    type: "response.done",
-    response: { id: holdingId, status: "completed" },
-  });
-  review.resolve(Response.json({ question }));
-  await vi.runAllTimersAsync();
-  expect(outputs()).toMatchObject([{ item: { output: question } }]);
-  expect(replies()).toHaveLength(1);
-  expect(transcript.live()).toHaveLength(0);
+it.each(["before", "after"])(
+  "skips the holding line if tool audio plays %s the tool call completes",
+  async (timing) => {
+    const {
+      commitSpeech,
+      emit,
+      open,
+      outputs,
+      replies,
+      request,
+      saveSpeech,
+      startDesign,
+      tool,
+    } = fixture();
+    await open();
+    startDesign();
+    const review = Promise.withResolvers<Response>();
+    request.mockReturnValueOnce(review.promise);
+    commitSpeech("spoke-before-review");
+    saveSpeech("spoke-before-review");
+    const playToolAudio = () => {
+      emit({
+        type: "output_audio_buffer.started",
+        response_id: "tool_response",
+      });
+      emit({
+        type: "output_audio_buffer.stopped",
+        response_id: "tool_response",
+      });
+    };
+    if (timing === "before") playToolAudio();
+    tool();
+    await vi.advanceTimersByTimeAsync(2000);
+    if (timing === "after") playToolAudio();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(replies()).toHaveLength(0);
 
-  emit({ type: "output_audio_buffer.stopped", response_id: holdingId });
-  await vi.runAllTimersAsync();
-  expect(replies()).toHaveLength(2);
-  expect(call.reviewingDesign).toBe(true);
-  const realId = startAudio();
-  expect(call.reviewingDesign).toBe(false);
-  expect(automaticReplies()).toEqual([false, true]);
-  emit({
-    type: "response.output_audio_transcript.done",
-    response_id: realId,
-    item_id: "real",
-    transcript: question,
-  });
-  finishAudio();
-  expect(saved).toEqual([question]);
-});
+    review.resolve(Response.json({ question }));
+    await vi.runAllTimersAsync();
+    expect(outputs()).toMatchObject([{ item: { output: question } }]);
+    expect(replies()).toHaveLength(1);
+    expect(replies()[0].response?.metadata.voice_holding).toBeUndefined();
+  },
+);
+
+it.each([
+  { random: 0, holdingLine: "Give me a moment." },
+  { random: 0.5, holdingLine: "Let me think about that." },
+  { random: 0.99, holdingLine: "One second, looking at your design." },
+])(
+  "keeps the holding line $holdingLine out of the transcript and waits for playback before replying to the tool",
+  async ({ random, holdingLine }) => {
+    const {
+      automaticReplies,
+      call,
+      commitSpeech,
+      emit,
+      finishAudio,
+      open,
+      outputs,
+      replies,
+      request,
+      saveSpeech,
+      startAudio,
+      startDesign,
+      tool,
+    } = fixture();
+    await open();
+    startDesign();
+    const transcript = new VoiceTranscript();
+    const saved: string[] = [];
+    call.subscribe((event) => {
+      for (const turn of transcript.accept(event).turns)
+        saved.push(turn.content);
+    }, boardSummary);
+    const review = Promise.withResolvers<Response>();
+    request.mockReturnValueOnce(review.promise);
+    commitSpeech("slow");
+    saveSpeech("slow");
+    tool();
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(replies()).toHaveLength(0);
+    const selection = vi.spyOn(Math, "random").mockReturnValue(random);
+    try {
+      await vi.advanceTimersByTimeAsync(2);
+    } finally {
+      selection.mockRestore();
+    }
+    expect(replies()).toMatchObject([
+      {
+        response: {
+          conversation: "none",
+          input: [],
+          output_modalities: ["audio"],
+          metadata: { voice_holding: "true" },
+        },
+      },
+    ]);
+    expect(replies()[0].response?.instructions).toBe(
+      `Say exactly "${holdingLine}" and stop.`,
+    );
+    const holdingId = startAudio();
+    expect(call.reviewingDesign).toBe(true);
+    expect(automaticReplies()).toEqual([false]);
+    emit({
+      type: "response.output_item.added",
+      response_id: holdingId,
+      item: { id: "holding", role: "assistant" },
+    });
+    emit({
+      type: "response.output_audio_transcript.done",
+      response_id: holdingId,
+      item_id: "holding",
+      transcript: holdingLine,
+    });
+    emit({
+      type: "response.done",
+      response: { id: holdingId, status: "completed" },
+    });
+    review.resolve(Response.json({ question }));
+    await vi.runAllTimersAsync();
+    expect(outputs()).toMatchObject([{ item: { output: question } }]);
+    expect(replies()).toHaveLength(1);
+    expect(transcript.live()).toHaveLength(0);
+
+    emit({ type: "output_audio_buffer.stopped", response_id: holdingId });
+    await vi.runAllTimersAsync();
+    expect(replies()).toHaveLength(2);
+    expect(call.reviewingDesign).toBe(true);
+    const realId = startAudio();
+    expect(call.reviewingDesign).toBe(false);
+    expect(automaticReplies()).toEqual([false, true]);
+    emit({
+      type: "response.output_audio_transcript.done",
+      response_id: realId,
+      item_id: "real",
+      transcript: question,
+    });
+    finishAudio();
+    expect(saved).toEqual([question]);
+  },
+);
 
 it("aborts at 20 seconds across saving and review and returns one empty result", async () => {
   const {

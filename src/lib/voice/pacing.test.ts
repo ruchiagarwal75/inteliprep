@@ -86,10 +86,10 @@ it("waits for a complete explanation and delegates design follow-ups to the revi
   ])
     expect(prompt).toContain(rule);
 });
-it("keeps interview internals out of spoken replies and allows only one filler line", () => {
+it("keeps interview internals out of spoken replies and restricts filler lines", () => {
   const prompt = voiceInstructions();
   for (const rule of [
-    'Never mention internal reviews, tools, steps, waiting, notes, or how you are running the interview. The only spoken filler is "Let me look at that."',
+    'Never mention internal reviews, tools, steps, waiting, notes, or how you are running the interview. The only spoken fillers are "Let me look at that." and these holding lines when requested. "Give me a moment." "Let me think about that." "One second, looking at your design."',
     `Bad: "I'm waiting on the review step that's already in progress, so I won't move ahead until that finishes." Good: "Let me look at that."`,
     `Bad: "I can't move to the next topic yet because that review step is still running." Good: "Okay."`,
     'Bad: "Let me think about how to keep the discussion moving in a clean, neutral way." Good: "Okay."',

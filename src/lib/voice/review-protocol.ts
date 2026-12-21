@@ -5,6 +5,11 @@ export const VOICE_REVIEW_LIMIT = 60;
 export const VOICE_REVIEW_TIMEOUT_MS = 18000;
 export const VOICE_DESIGN_HANDOFF =
   "Sounds good. Go ahead and sketch your high-level design on the whiteboard and walk me through it.";
+export const VOICE_HOLDING_LINES = [
+  "Give me a moment.",
+  "Let me think about that.",
+  "One second, looking at your design.",
+] as const;
 export const VOICE_REVIEW_TOOL = {
   type: "function",
   name: "review_design",

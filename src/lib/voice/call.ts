@@ -12,6 +12,7 @@ import {
 import {
   completedReviewCalls,
   VOICE_DESIGN_HANDOFF,
+  VOICE_HOLDING_LINES,
   VOICE_REVIEW_TOOL,
   voiceReviewResult,
 } from "./review-protocol";
@@ -35,6 +36,8 @@ type ReplyRequest = {
 };
 type PendingReview = {
   pending: boolean;
+  toolResponseId?: string;
+  toolPlayedAudio: boolean;
   instructions?: string;
   stop?: () => void;
   holdingReady?: boolean;
@@ -103,6 +106,7 @@ export class VoiceCall {
   private requestedReply?: ReplyRequest;
   private responding = false;
   private playback?: { responseId?: string };
+  private lastPlaybackResponseId?: string;
   private micResumeTimer?: ReturnType<typeof setTimeout>;
   private diagramTimer?: ReturnType<typeof setTimeout>;
   private diagramCount = 0;
@@ -242,13 +246,19 @@ export class VoiceCall {
                   : undefined,
               );
             }
-            this.startReview(response);
+            this.startReview(response, responseId);
           }
 
           if (value.type === "output_audio_buffer.started") {
             clearTimeout(this.micResumeTimer);
             this.micResumeTimer = undefined;
             this.playback = { responseId };
+            if (responseId) this.lastPlaybackResponseId = responseId;
+            const review = this.review;
+            if (review && responseId && review.toolResponseId === responseId) {
+              review.toolPlayedAudio = true;
+              review.holdingReady = false;
+            }
             this.candidateSpeaking = false;
             this.automaticReplyAt = 0;
             this.idle.audio();
@@ -477,6 +487,10 @@ export class VoiceCall {
   }
   private requestHoldingLine() {
     const id = `shardling_reply_${++this.requestNumber}`;
+    const line =
+      VOICE_HOLDING_LINES[
+        Math.floor(Math.random() * VOICE_HOLDING_LINES.length)
+      ];
     this.requestedReply = { id, opening: false, typed: false };
     this.send({
       type: "response.create",
@@ -486,7 +500,7 @@ export class VoiceCall {
         input: [],
         output_modalities: ["audio"],
         metadata: { client_request_id: id, voice_holding: "true" },
-        instructions: 'Say exactly "Let me look at that." and stop.',
+        instructions: `Say exactly "${line}" and stop.`,
       },
     });
   }
@@ -555,7 +569,7 @@ export class VoiceCall {
       },
     });
   }
-  private startReview(response: unknown) {
+  private startReview(response: unknown, responseId?: string) {
     if (this.closed || this.finishing) return;
     const calls = completedReviewCalls(response).filter((id) => {
       if (this.handledReviewCalls.has(id)) return false;
@@ -569,7 +583,12 @@ export class VoiceCall {
     // If a new automatic turn calls the tool during an active review, resolve it without a second review.
     for (const id of calls) this.sendReviewOutput(id, null);
     if (!callId) return;
-    const review: PendingReview = { pending: true };
+    const review: PendingReview = {
+      pending: true,
+      toolResponseId: responseId,
+      toolPlayedAudio:
+        responseId !== undefined && responseId === this.lastPlaybackResponseId,
+    };
     this.review = review;
     this.automaticReplyAt = 0;
     const save = this.latestCandidateId
@@ -609,10 +628,12 @@ export class VoiceCall {
       if (!turnId || save.finishedClarifying || controller.signal.aborted)
         return null;
       this.reviewingDesign = true;
-      holdingTimer = setTimeout(() => {
-        review.holdingReady = true;
-        this.scheduleReply();
-      }, holdingLineDelayMs);
+      if (!review.toolPlayedAudio)
+        holdingTimer = setTimeout(() => {
+          if (review.toolPlayedAudio) return;
+          review.holdingReady = true;
+          this.scheduleReply();
+        }, holdingLineDelayMs);
       const response = await this.post(
         "review",
         { turnId, boardSummary: this.boardSummary() },
