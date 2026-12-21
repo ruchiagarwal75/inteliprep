@@ -691,6 +691,53 @@ it("warns at 180, saves 200 voice turns and hangs up at the cap without a refund
     ).status,
   ).toBe(400);
 });
+it("advances after a candidate closes Clarify once the stage minimum is met", async () => {
+  await grant();
+  const id = crypto.randomUUID();
+  expect((await begin(id)).status).toBe(200);
+  await db.operator`update interview_admin.voice_sessions set phase_entered_at=now()-interval '3 minutes 30 seconds',setup_at=now()-interval '3 minutes 30 seconds' where mock_id=${id}`;
+  const save = (position: number, content: string) =>
+    saveVoiceTurn(user, id, {
+      itemId: `typed-${position}`,
+      position,
+      role: "user",
+      content,
+      typed: true,
+    });
+  await expect(save(0, "Those are all my questions.")).resolves.toMatchObject({
+    phaseIndex: 0,
+  });
+  await db.operator`update interview_admin.voice_sessions set phase_entered_at=now()-interval '4 minutes 10 seconds',setup_at=now()-interval '4 minutes 10 seconds' where mock_id=${id}`;
+  await expect(save(1, "Let's move to the design.")).resolves.toMatchObject({
+    phaseIndex: 1,
+  });
+});
+
+it("advances from Clarify when the closing phrase is appended to a spoken turn", async () => {
+  await grant();
+  const id = crypto.randomUUID();
+  expect((await begin(id)).status).toBe(200);
+  await db.operator`update interview_admin.voice_sessions set phase_entered_at=now()-interval '4 minutes 10 seconds',setup_at=now()-interval '4 minutes 10 seconds' where mock_id=${id}`;
+  const first = {
+    itemId: "first",
+    segmentId: "first",
+    position: 0,
+    role: "user",
+    content: "What is the target traffic?",
+  };
+  await expect(saveVoiceTurn(user, id, first)).resolves.toMatchObject({
+    phaseIndex: 0,
+  });
+  await expect(
+    saveVoiceTurn(user, id, {
+      ...first,
+      segmentId: "second",
+      revision: 1,
+      content: `${first.content}\n\nThose are all my questions.`,
+    }),
+  ).resolves.toMatchObject({ phaseIndex: 1 });
+});
+
 it("appends a same-speaker revision immutably, deduplicates it and refuses rewrites", async () => {
   await grant();
   const id = crypto.randomUUID();

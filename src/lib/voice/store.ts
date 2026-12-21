@@ -320,8 +320,15 @@ export async function saveVoiceTurn(
       ? z.object({ serverStage: z.number() }).parse(first.payload).serverStage
       : session.phase_index;
     await sql`insert into interview_admin.voice_session_events(id,mock_id,user_id,environment,event_key,kind,payload) values(${randomUUID()},${id},${userId},${reportingEnvironment()},${eventKey},'turn',${sql.json({ ...turn, serverStage })})`;
-    if (turn.role === "user" && !root) {
-      const action = turn.action ?? inferCandidateAction(turn.content);
+    const action =
+      turn.role === "user"
+        ? (turn.action ??
+          inferCandidateAction(
+            root ? turn.content.slice(root.content.length + 2) : turn.content,
+          ))
+        : undefined;
+    const readyToDraw = session.phase_index === 0 && action === "draw";
+    if (turn.role === "user" && (!root || readyToDraw)) {
       const next = nextVoicePhase(
         {
           phaseIndex: session.phase_index,
@@ -329,7 +336,7 @@ export async function saveVoiceTurn(
           startedAt: session.setup_at.getTime(),
           durationMinutes: session.duration_minutes,
         },
-        action === "review" || (session.phase_index === 0 && action === "draw"),
+        action === "review" || readyToDraw,
       );
       if (next !== session.phase_index)
         await sql`update interview_admin.voice_sessions set phase_index=${next},phase_entered_at=now() where mock_id=${id}`;
