@@ -412,6 +412,7 @@ export function VoiceWorkspace({
             result.speech.id,
             spokenTurn?.itemId,
             spokenSave,
+            result.speech.text,
           );
         if (result.usage)
           void post("usage", result.usage).catch(() =>

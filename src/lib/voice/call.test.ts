@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { summarizeVoiceBoard } from "./board-summary";
 import type { VoiceDevices } from "./browser";
 import { VoiceCall } from "./call";
+import { VOICE_DESIGN_HANDOFF } from "./review-protocol";
 import { VoiceTranscript } from "./transcript";
 
 const answer =
@@ -19,7 +20,11 @@ type Command = {
     output?: string;
   };
   session?: unknown;
-  response?: { metadata: Record<string, string>; instructions?: string };
+  response?: {
+    metadata: Record<string, string>;
+    instructions?: string;
+    tool_choice?: string;
+  };
 };
 
 beforeEach(() => vi.useFakeTimers());
@@ -390,6 +395,57 @@ it("returns an empty tool result immediately during Clarify without making a rev
   expect(replies()).toHaveLength(1);
 });
 
+it("gives the handoff for a typed Clarify completion even after the stage advances", async () => {
+  const { call, open, replies, reviews, startDesign } = fixture();
+  await open();
+  startDesign();
+  call.text("clarify-complete", "OK, those are all my questions.");
+  await vi.runAllTimersAsync();
+  expect(reviews()).toHaveLength(0);
+  expect(replies()).toMatchObject([
+    {
+      response: {
+        tool_choice: "none",
+        instructions: `For this response only, say exactly: "${VOICE_DESIGN_HANDOFF}" Then wait.`,
+      },
+    },
+  ]);
+});
+
+it("skips a tool call and gives the handoff when a late transcript completes Clarify", async () => {
+  const {
+    call,
+    commitSpeech,
+    open,
+    outputs,
+    replies,
+    reviews,
+    startDesign,
+    tool,
+  } = fixture();
+  await open();
+  commitSpeech("clarify-complete");
+  startDesign();
+  tool();
+  call.saveSpokenCandidate(
+    "clarify-complete",
+    "clarify-complete",
+    Promise.resolve(true),
+    "OK, those are all my questions.",
+  );
+  await vi.runAllTimersAsync();
+  expect(reviews()).toHaveLength(0);
+  expect(outputs()).toMatchObject([{ item: { output: "" } }]);
+  expect(replies()).toMatchObject([
+    {
+      response: {
+        tool_choice: "none",
+        instructions: `For this response only, say exactly: "${VOICE_DESIGN_HANDOFF}" Then wait.`,
+      },
+    },
+  ]);
+});
+
 it("reviews a saved typed answer only when the interviewer calls the tool", async () => {
   const {
     call,
@@ -460,6 +516,12 @@ it.each([
   expect(reviews()).toHaveLength(outcome.startsWith("failed-") ? 0 : 1);
   expect(outputs()).toMatchObject([{ item: { output: "" } }]);
   expect(replies()).toHaveLength(1);
+  expect(replies()[0].response?.instructions).toContain(
+    `if the candidate has yet to walk through a design, say exactly: "${VOICE_DESIGN_HANDOFF}"`,
+  );
+  expect(replies()[0].response?.instructions).toContain(
+    'Otherwise ask exactly: "What would you like to go deeper on next?"',
+  );
 });
 
 it("gives one response without a holding line when a review finishes within four seconds", async () => {

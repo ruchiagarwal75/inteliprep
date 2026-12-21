@@ -3,11 +3,13 @@ import { VOICE_BOARD_LIMIT } from "./board-summary";
 
 export const VOICE_REVIEW_LIMIT = 60;
 export const VOICE_REVIEW_TIMEOUT_MS = 18000;
+export const VOICE_DESIGN_HANDOFF =
+  "Sounds good. Go ahead and sketch your high-level design on the whiteboard and walk me through it.";
 export const VOICE_REVIEW_TOOL = {
   type: "function",
   name: "review_design",
   description:
-    'Call after Clarify, when the candidate finishes a complete design explanation or asks what to cover next. Say nothing or say only "Let me look at that." Returns one follow-up question or empty text.',
+    'Call after Clarify, when the candidate finishes a complete design explanation or asks what to cover next. Never call on the turn the candidate finishes clarifying. Say nothing or say only "Let me look at that." Returns one follow-up question or empty text.',
   parameters: {
     type: "object",
     properties: {},

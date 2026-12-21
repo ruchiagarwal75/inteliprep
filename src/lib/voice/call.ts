@@ -1,4 +1,5 @@
 import { INTERVIEW_LEVEL_CONFIG } from "@/lib/interview-duration";
+import { signalsClarifyCompletion } from "@/lib/candidate-actions";
 import type { VoiceDevices } from "./browser";
 import { micLevel } from "./browser";
 import { logVoiceDebug } from "./debug";
@@ -10,12 +11,15 @@ import {
 } from "./board-summary";
 import {
   completedReviewCalls,
+  VOICE_DESIGN_HANDOFF,
   VOICE_REVIEW_TOOL,
   voiceReviewResult,
 } from "./review-protocol";
 
 const openingGreeting = `Welcome to your ${INTERVIEW_LEVEL_CONFIG.mid.durationMinutes} minute system design interview. Design an AI assistant that answers employee questions from internal documents, cites sources, and respects access permissions. Think aloud and use the whiteboard. Where would you like to start?`;
 const openingInstructions = `For this response only, say exactly: "${openingGreeting}" Then wait.`;
+const handoffInstructions = `For this response only, say exactly: "${VOICE_DESIGN_HANDOFF}" Then wait.`;
+const emptyReviewInstructions = `For this response only, if the candidate has yet to walk through a design, say exactly: "${VOICE_DESIGN_HANDOFF}" Otherwise ask exactly: "What would you like to go deeper on next?" Then wait.`;
 const automaticReplyWaitMs = 1500;
 const micResumeDelayMs = 300;
 const designReplyBudgetMs = 20000;
@@ -35,10 +39,12 @@ type ReplyRequest = {
 };
 type PendingReview = {
   pending: boolean;
+  instructions?: string;
   stop?: () => void;
   holdingReady?: boolean;
 };
 type CandidateSave = {
+  finishedClarifying?: boolean;
   result: Promise<string | null>;
   resolve: (turnId: string | null | Promise<string | null>) => void;
 };
@@ -370,13 +376,21 @@ export class VoiceCall {
       this.retryTypedReply = false;
       for (const input of this.typedQueue.splice(0)) this.sendTyped(input);
     }
+    const typedHandoff =
+      request.typed &&
+      this.latestCandidateId &&
+      this.candidateSaves.get(this.latestCandidateId)?.finishedClarifying;
+    const instructions = opening
+      ? openingInstructions
+      : (review?.instructions ??
+        (typedHandoff ? handoffInstructions : undefined));
     this.send({
       type: "response.create",
       event_id: request.id,
       response: {
         metadata: { client_request_id: request.id },
-        ...(review ? { tool_choice: "none" } : {}),
-        ...(request.opening ? { instructions: openingInstructions } : {}),
+        ...(review || typedHandoff ? { tool_choice: "none" } : {}),
+        ...(instructions ? { instructions } : {}),
       },
     });
   }
@@ -429,13 +443,20 @@ export class VoiceCall {
     const result = new Promise<string | null>((done) => {
       resolve = done;
     });
-    const save = { result, resolve };
+    const save: CandidateSave = { result, resolve };
     this.candidateSaves.set(id, save);
     return save;
   }
-  saveSpokenCandidate(id: string, turnId?: string, saved?: Promise<boolean>) {
+  saveSpokenCandidate(
+    id: string,
+    turnId?: string,
+    saved?: Promise<boolean>,
+    content = "",
+  ) {
     this.latestCandidateId ??= id;
-    this.candidateSave(id).resolve(
+    const save = this.candidateSave(id);
+    save.finishedClarifying = signalsClarifyCompletion(content);
+    save.resolve(
       saved && turnId
         ? saved.then(
             (success) => (success ? turnId : null),
@@ -468,10 +489,14 @@ export class VoiceCall {
     const review: PendingReview = { pending: true };
     this.review = review;
     this.automaticReplyAt = 0;
-    const save =
-      this.latestCandidateId && this.candidateSave(this.latestCandidateId);
-    if (this.phaseIndex === 0 || !save) {
+    const save = this.latestCandidateId
+      ? this.candidateSave(this.latestCandidateId)
+      : undefined;
+    if (this.phaseIndex === 0 || !save || save.finishedClarifying) {
       review.pending = false;
+      if (save?.finishedClarifying) review.instructions = handoffInstructions;
+      else if (this.phaseIndex > 0)
+        review.instructions = emptyReviewInstructions;
       this.sendReviewOutput(callId, null);
       return;
     }
@@ -484,6 +509,8 @@ export class VoiceCall {
       review.pending = false;
       review.holdingReady = false;
       delete review.stop;
+      if (save.finishedClarifying) review.instructions = handoffInstructions;
+      else if (!question) review.instructions = emptyReviewInstructions;
       this.sendReviewOutput(callId, question);
       this.scheduleReply();
     };
@@ -494,7 +521,8 @@ export class VoiceCall {
     const budgetTimer = setTimeout(review.stop, designReplyBudgetMs);
     void (async () => {
       const turnId = await save.result;
-      if (!turnId || controller.signal.aborted) return null;
+      if (!turnId || save.finishedClarifying || controller.signal.aborted)
+        return null;
       this.reviewingDesign = true;
       holdingTimer = setTimeout(() => {
         review.holdingReady = true;
@@ -625,7 +653,9 @@ export class VoiceCall {
   }
   text(id: string, content: string, saved?: Promise<boolean>) {
     if (this.closed || this.finishing) return;
-    this.candidateSave(id).resolve(
+    const save = this.candidateSave(id);
+    save.finishedClarifying = signalsClarifyCompletion(content);
+    save.resolve(
       saved
         ? saved.then(
             (success) => (success ? id : null),

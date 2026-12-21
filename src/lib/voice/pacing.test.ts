@@ -78,7 +78,9 @@ it("waits for a complete explanation and delegates design follow-ups to the revi
     'When calling review_design, say nothing or say only "Let me look at that."',
     "If the tool returns a question, ask it verbatim as exactly one question.",
     "Add no options, examples, or second question.",
-    'If it returns empty after Clarify, ask "What would you like to go deeper on next?"',
+    "say only the exact handoff and never call review_design on that turn, even if the stage just advanced.",
+    "If it returns empty before the candidate has walked through any design, say only the exact high-level design handoff.",
+    'If it returns empty after a walkthrough, ask "What would you like to go deeper on next?"',
     "Only the candidate’s own words raise a topic.",
     "Problem-statement requirements such as permissions, citations, documents or scale do not count.",
   ])

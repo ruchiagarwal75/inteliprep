@@ -226,9 +226,11 @@ Four seconds into a pending review request the interviewer can play one short
 holding line. Holding lines stay out of the reviewer and grading transcript.
 The browser returns the question as the tool output, then requests one reply.
 Clarify calls, review errors, timeouts, ungrounded outputs and transcription
-failures return empty output. After Clarify, the interviewer uses the empty
-result to ask what the candidate would like to go deeper on. The screen timer
-keeps the existing schedule.
+failures return empty output. Before a walkthrough, the empty result prompts
+the handoff to high-level design. After a walkthrough, it prompts the
+interviewer to ask what the candidate would like to go deeper on. The
+interviewer gives the handoff without a review when the candidate finishes
+Clarify. The screen timer keeps the existing schedule.
 
 ### Phase B Preview checklist
 
