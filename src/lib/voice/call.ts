@@ -30,7 +30,7 @@ type ReplyRequest = {
   id: string;
   opening: boolean;
   typed: boolean;
-  holding?: boolean;
+  review?: PendingReview;
 };
 type PendingReview = {
   pending: boolean;
@@ -89,6 +89,7 @@ export class VoiceCall {
   private openingRequested = false;
   private greetingResponseId?: string;
   private greetingFinished = false;
+  private automaticReplies = false;
   private candidateSpeaking = false;
   private typedQueue: TypedInput[] = [];
   private retryTypedReply = false;
@@ -109,7 +110,7 @@ export class VoiceCall {
   private handledReviewCalls = new Set<string>();
   private review?: PendingReview;
   private boardSummary = () => "";
-  private holdingResponseId?: string;
+  private reviewReplyId?: string;
   reviewingDesign = false;
   get speaking() {
     return this.playback !== undefined;
@@ -180,8 +181,8 @@ export class VoiceCall {
               ) {
                 if (this.requestedReply.opening)
                   this.greetingResponseId = response.id;
-                if (this.requestedReply.holding)
-                  this.holdingResponseId = response.id;
+                if (this.requestedReply.review)
+                  this.reviewReplyId = response.id;
               }
               this.requestedReply = undefined;
             }
@@ -190,16 +191,25 @@ export class VoiceCall {
             this.responding = false;
             const response = "response" in value && value.response;
             if (
+              this.reviewReplyId &&
+              response &&
+              typeof response === "object" &&
+              "id" in response &&
+              response.id === this.reviewReplyId &&
+              (("status" in response &&
+                (response.status === "failed" ||
+                  response.status === "cancelled")) ||
+                ("output" in response &&
+                  Array.isArray(response.output) &&
+                  response.output.length === 0))
+            )
+              this.resumeAfterReview();
+            if (
               response &&
               typeof response === "object" &&
               "status" in response &&
               response.status === "failed"
             ) {
-              if (
-                !this.review &&
-                (!("id" in response) || response.id !== this.holdingResponseId)
-              )
-                this.reviewingDesign = false;
               const details =
                 "status_details" in response && response.status_details;
               reportError(
@@ -213,11 +223,6 @@ export class VoiceCall {
           }
 
           if (value.type === "output_audio_buffer.started") {
-            if (
-              !this.review &&
-              (!this.holdingResponseId || responseId !== this.holdingResponseId)
-            )
-              this.reviewingDesign = false;
             clearTimeout(this.micResumeTimer);
             this.micResumeTimer = undefined;
             this.playback = { responseId };
@@ -226,6 +231,8 @@ export class VoiceCall {
             this.idle.audio();
             this.syncMic();
             this.send({ type: "input_audio_buffer.clear" });
+            if (this.reviewReplyId && responseId === this.reviewReplyId)
+              this.resumeAfterReview();
             this.resumeAudio();
           }
           if (
@@ -244,6 +251,12 @@ export class VoiceCall {
             }, micResumeDelayMs);
           }
           if (
+            value.type === "output_audio_buffer.cleared" &&
+            this.reviewReplyId &&
+            responseId === this.reviewReplyId
+          )
+            this.resumeAfterReview();
+          if (
             value.type === "output_audio_buffer.stopped" &&
             this.greetingResponseId &&
             this.greetingResponseId === responseId
@@ -259,6 +272,7 @@ export class VoiceCall {
             if (value.type === "input_audio_buffer.speech_stopped")
               this.candidateSpeaking = false;
             if (
+              this.automaticReplies &&
               !this.responding &&
               (value.type === "input_audio_buffer.speech_stopped" ||
                 value.type === "input_audio_buffer.committed")
@@ -311,11 +325,14 @@ export class VoiceCall {
     if (
       !("code" in error) ||
       error.code !== "conversation_already_has_active_response"
-    )
+    ) {
+      if (request.review) this.resumeAfterReview();
       return;
-    // An automatic reply won the race. The text items are already in the
-    // conversation. Ask for their reply after that audio plays.
+    }
+    // Retry after the active reply. The typed items and tool output are
+    // already in the conversation.
     if (request.opening) this.openingRequested = false;
+    if (request.review) this.review = request.review;
     this.retryTypedReply ||= request.typed;
     if (!this.responding && !this.speaking)
       this.automaticReplyAt = Date.now() + automaticReplyWaitMs;
@@ -330,6 +347,7 @@ export class VoiceCall {
       this.responding ||
       this.speaking ||
       this.requestedReply ||
+      this.reviewReplyId ||
       (this.openingRequested && !this.greetingFinished) ||
       (this.review?.pending && !this.review.holdingReady) ||
       this.devices.channel.readyState !== "open" ||
@@ -358,6 +376,7 @@ export class VoiceCall {
     const request = {
       id: `shardling_reply_${++this.requestNumber}`,
       opening,
+      review,
       typed:
         !opening &&
         !review &&
@@ -391,7 +410,7 @@ export class VoiceCall {
   }
   private requestHoldingLine() {
     const id = `shardling_reply_${++this.requestNumber}`;
-    this.requestedReply = { id, opening: false, typed: false, holding: true };
+    this.requestedReply = { id, opening: false, typed: false };
     this.send({
       type: "response.create",
       event_id: id,
@@ -476,7 +495,10 @@ export class VoiceCall {
       this.handledReviewCalls.add(id);
       return true;
     });
-    const callId = this.review ? undefined : calls.shift();
+    const callId =
+      this.review || this.requestedReply?.review || this.reviewReplyId
+        ? undefined
+        : calls.shift();
     // If a new automatic turn calls the tool during an active review, resolve it without a second review.
     for (const id of calls) this.sendReviewOutput(id, null);
     if (!callId) return;
@@ -494,6 +516,8 @@ export class VoiceCall {
       this.sendReviewOutput(callId, null);
       return;
     }
+    // VAD keeps committing candidate speech without starting its own replies.
+    this.setAutomaticReplies(false);
     const controller = new AbortController();
     let holdingTimer: ReturnType<typeof setTimeout> | undefined;
     const finish = (question: string | null) => {
@@ -535,6 +559,11 @@ export class VoiceCall {
     this.review = undefined;
     review?.stop?.();
     this.reviewingDesign = false;
+  }
+  private resumeAfterReview() {
+    this.reviewReplyId = undefined;
+    this.reviewingDesign = false;
+    if (!this.finishing && !this.closed) this.setAutomaticReplies(true);
   }
   private resumeAudio() {
     if (this.closed || this.finishing) return;
@@ -628,6 +657,8 @@ export class VoiceCall {
       this.send({ type: "input_audio_buffer.commit" });
   }
   private setAutomaticReplies(enabled: boolean) {
+    if (this.automaticReplies === enabled) return;
+    this.automaticReplies = enabled;
     this.send({
       type: "session.update",
       session: {
